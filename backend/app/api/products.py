@@ -1,0 +1,59 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.db.database import get_db
+from app.models.merchant import Merchant
+from app.models.product import Product
+from app.models.inventory import Inventory
+from app.schemas.product import ProductCreate, ProductResponse
+
+router = APIRouter(
+    prefix="/api/v1/products",
+    tags=["products"]
+)
+
+
+@router.get("/", response_model=list[ProductResponse])
+def list_products(
+    merchant_id: str | None = None,
+    db: Session = Depends(get_db)
+):
+    query = db.query(Product).filter(Product.active == True)
+    if merchant_id:
+        query = query.filter(Product.merchant_id == merchant_id)
+    return query.all()
+
+
+@router.post("/", response_model=ProductResponse)
+def create_product(
+    product_data: ProductCreate,
+    db: Session = Depends(get_db)
+):
+    merchant = db.query(Merchant).filter(Merchant.id == product_data.merchant_id).first()
+    if not merchant:
+        raise HTTPException(status_code=404, detail="Merchant not found")
+
+    product = Product(
+        merchant_id=product_data.merchant_id,
+        name=product_data.name,
+        description=product_data.description,
+        category=product_data.category,
+        brand=product_data.brand,
+        price=product_data.price,
+        cost_price=product_data.cost_price,
+    )
+
+    db.add(product)
+    db.flush()
+
+    inventory = Inventory(
+        product_id=product.id,
+        quantity=product_data.quantity,
+        reserved_quantity=0
+    )
+
+    db.add(inventory)
+    db.commit()
+    db.refresh(product)
+
+    return product
