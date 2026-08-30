@@ -17,10 +17,14 @@ from app.schemas.negotiation import (
     NegotiationResponse
 )
 
-from app.services.negotiation_service import (
-    validate_offer,
-    generate_counter_offer
+from app.services.conversation_service import (
+    generate_negotiation_message
 )
+
+from app.services.negotiation_engine import (
+    evaluate_negotiation
+)
+
 
 
 router = APIRouter(
@@ -47,278 +51,67 @@ def negotiate(
     request: NegotiationRequest,
     db: Session = Depends(get_db)
 ):
-
-    # 1. FIND PRODUCT
-    product = (
-        db.query(Product)
-        .filter(
-            Product.id == request.product_id,
-            Product.active == True
-        )
-        .first()
-    )
-
-    if not product:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
-
-    # 2. FIND INVENTORY
-    inventory = (
-        db.query(Inventory)
-        .filter(
-            Inventory.product_id == product.id
-        )
-        .first()
-    )
-
-    if not inventory:
-        raise HTTPException(
-            status_code=404,
-            detail="Inventory not found"
-        )
-
-    available_quantity = (
-        inventory.quantity - inventory.reserved_quantity
-    )
-
-    if request.quantity > available_quantity:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": "Insufficient inventory",
-                "available": available_quantity
-            }
-        )
-
-    # 3. FIND MERCHANT POLICY
-    policy = (
-        db.query(MerchantPolicy)
-        .filter(
-            MerchantPolicy.merchant_id == product.merchant_id
-        )
-        .first()
-    )
-
-    if not policy:
-        raise HTTPException(
-            status_code=404,
-            detail="Merchant policy not configured"
-        )
-
-    # 4. CREATE NEGOTIATION
-    negotiation = Negotiation(
-        merchant_id=product.merchant_id,
-        product_id=product.id,
-        buyer_session_id="demo-buyer",
-        status="ACTIVE"
-    )
-
-    db.add(negotiation)
-    db.flush()
-
-    # 5. AUDIT — NEGOTIATION STARTED
-    db.add(
-        AuditEvent(
-            negotiation_id=negotiation.id,
-            event_type="NEGOTIATION_STARTED",
-            actor="BUYER_AGENT",
-            payload={
-                "product_id": product.id,
-                "quantity": request.quantity,
-                "buyer_price": str(request.buyer_price)
-            }
-        )
-    )
-
-    # 6. AUDIT — INVENTORY CHECK
-    db.add(
-        AuditEvent(
-            negotiation_id=negotiation.id,
-            event_type="INVENTORY_CHECK",
-            actor="SYSTEM",
-            payload={
-                "requested_quantity": request.quantity,
-                "available_quantity": available_quantity,
-                "passed": True
-            }
-        )
-    )
-
-    # 7. NEGOTIATION DISABLED
-    if not policy.negotiation_enabled:
-        negotiation.status = "REJECTED"
-
-        db.add(
-            AuditEvent(
-                negotiation_id=negotiation.id,
-                event_type="NEGOTIATION_REJECTED",
-                actor="POLICY_ENGINE",
-                payload={
-                    "reason": "negotiation_disabled"
-                }
-            )
-        )
-
-        db.commit()
-
-        return NegotiationResponse(
-            negotiation_id=negotiation.id,
-            status="REJECT",
-            product_id=product.id,
-            original_price=product.price,
-            buyer_price=request.buyer_price,
-            counter_price=None,
-            discount_percent=None,
-            margin_percent=None,
-            reason="negotiation_disabled",
-            checks=[],
-            violations=[]
-        )
-
-    # 8. VALIDATE BUYER OFFER
-    validation = validate_offer(
-        original_price=product.price,
-        cost_price=product.cost_price,
-        offered_price=request.buyer_price,
-        max_discount_percent=policy.max_discount_percent,
-        min_margin_percent=policy.min_margin_percent,
-        max_order_value=policy.max_order_value
-    )
-
-    # 9. AUDIT — POLICY EVALUATION
-    db.add(
-        AuditEvent(
-            negotiation_id=negotiation.id,
-            event_type="POLICY_EVALUATION",
-            actor="POLICY_ENGINE",
-            payload=sanitize_payload({
-                "checks": validation["checks"],
-                "violations": validation["violations"],
-                "discount_percent": str(validation["discount_percent"]),
-                "margin_percent": str(validation["margin_percent"])
-            })
-        )
-    )
-
-    # 10. ACCEPT
-    if validation["status"] == "ACCEPT":
-        negotiation.status = "ACCEPTED"
-
-        offer = Offer(
-            negotiation_id=negotiation.id,
-            original_price=product.price,
-            buyer_price=request.buyer_price,
-            offered_price=request.buyer_price,
-            discount_percent=validation["discount_percent"],
-            margin_percent=validation["margin_percent"],
-            status="ACCEPTED",
-            reason=validation["reason"]
-        )
-
-        db.add(offer)
-
-        db.add(
-            AuditEvent(
-                negotiation_id=negotiation.id,
-                event_type="OFFER_ACCEPTED",
-                actor="POLICY_ENGINE",
-                payload={
-                    "price": str(request.buyer_price)
-                }
-            )
-        )
-
-        db.commit()
-
-        return NegotiationResponse(
-            negotiation_id=negotiation.id,
-            status="ACCEPT",
-            product_id=product.id,
-            original_price=product.price,
-            buyer_price=request.buyer_price,
-            counter_price=None,
-            discount_percent=validation["discount_percent"],
-            margin_percent=validation["margin_percent"],
-            reason=validation["reason"],
-            checks=validation["checks"],
-            violations=validation["violations"]
-        )
-
-    # 11. GENERATE COUNTER OFFER
-    counter = generate_counter_offer(
-        original_price=product.price,
-        cost_price=product.cost_price,
+    result = evaluate_negotiation(
+        db=db,
+        product_id=request.product_id,
         buyer_price=request.buyer_price,
-        max_discount_percent=policy.max_discount_percent,
-        min_margin_percent=policy.min_margin_percent,
-        max_order_value=policy.max_order_value
+        quantity=request.quantity
     )
 
-    # 12. SAVE COUNTER OFFER
-    if counter["status"] == "COUNTER":
-        negotiation.status = "COUNTERED"
-
-        offer = Offer(
-            negotiation_id=negotiation.id,
-            original_price=product.price,
-            buyer_price=request.buyer_price,
-            offered_price=counter["counter_price"],
-            discount_percent=counter["discount_percent"],
-            margin_percent=counter["margin_percent"],
-            status="COUNTERED",
-            reason=counter["reason"]
+    if result["status"] == "ERROR":
+        status_code = 404
+        if result["message"] == "Insufficient inventory":
+            status_code = 409
+        raise HTTPException(
+            status_code=status_code,
+            detail=result["message"]
         )
 
-        db.add(offer)
+    # Build LLM context
+    llm_context = {
+        "decision": result["status"],
+        "buyer_price": str(request.buyer_price),
+        "counter_price": str(result["counter_price"]) if result.get("counter_price") else None,
+        "reason": result["reason"],
+        "violations": result.get("violations", []),
+        "discount_percent": str(result.get("discount_percent")) if result.get("discount_percent") else None,
+        "margin_percent": str(result.get("margin_percent")) if result.get("margin_percent") else None
+    }
 
-        db.add(
-            AuditEvent(
-                negotiation_id=negotiation.id,
-                event_type="COUNTER_OFFER_GENERATED",
-                actor="NEGOTIATION_ENGINE",
-                payload={
-                    "buyer_price": str(request.buyer_price),
-                    "counter_price": str(counter["counter_price"]),
-                    "discount_percent": str(counter["discount_percent"]),
-                    "margin_percent": str(counter["margin_percent"])
-                }
-            )
-        )
+    # Generate conversational message
+    buyer_msg_text = (
+        f"The buyer offered ₹{request.buyer_price}. Message: '{request.message}'"
+        if request.message
+        else f"The buyer offered ₹{request.buyer_price}."
+    )
+    message = generate_negotiation_message(
+        buyer_message=buyer_msg_text,
+        policy_output=llm_context
+    )
 
-    # 13. REJECT
-    else:
-        negotiation.status = "REJECTED"
 
-        db.add(
-            AuditEvent(
-                negotiation_id=negotiation.id,
-                event_type="OFFER_REJECTED",
-                actor="NEGOTIATION_ENGINE",
-                payload={
-                    "reason": counter["reason"]
-                }
-            )
-        )
+    # Parse string decimals back to Decimal for the Pydantic schema if present
+    counter_price = Decimal(result["counter_price"]) if result.get("counter_price") else None
+    discount_percent = Decimal(result["discount_percent"]) if result.get("discount_percent") else None
+    margin_percent = Decimal(result["margin_percent"]) if result.get("margin_percent") else None
+    original_price = Decimal(result["original_price"]) if result.get("original_price") else Decimal("0")
 
-    # 14. SAVE EVERYTHING
-    db.commit()
-
-    # 15. RESPONSE
     return NegotiationResponse(
-        negotiation_id=negotiation.id,
-        status=counter["status"],
-        product_id=product.id,
-        original_price=product.price,
+        negotiation_id=result["negotiation_id"],
+        status=result["status"],
+        product_id=request.product_id,
+        original_price=original_price,
         buyer_price=request.buyer_price,
-        counter_price=counter.get("counter_price"),
-        discount_percent=counter.get("discount_percent"),
-        margin_percent=counter.get("margin_percent"),
-        reason=counter["reason"],
-        checks=validation["checks"],
-        violations=validation["violations"]
+        counter_price=counter_price,
+        discount_percent=discount_percent,
+        margin_percent=margin_percent,
+        reason=result["reason"],
+        message=message,
+        checks=result.get("checks", []),
+        violations=result.get("violations", [])
     )
+
+
 
 
 @router.get("/{negotiation_id}/audit")
@@ -365,3 +158,202 @@ def get_negotiation_audit(
             for event in events
         ]
     }
+
+
+@router.post(
+    "/{negotiation_id}/respond",
+    response_model=NegotiationResponse
+)
+def respond_to_negotiation(
+    negotiation_id: str,
+    request: NegotiationRequest,
+    db: Session = Depends(get_db)
+):
+    # 1. Find existing negotiation
+    negotiation = (
+        db.query(Negotiation)
+        .filter(
+            Negotiation.id == negotiation_id
+        )
+        .first()
+    )
+
+    if not negotiation:
+        raise HTTPException(
+            status_code=404,
+            detail="Negotiation not found"
+        )
+
+    # 2. Do not allow responses to completed negotiations
+    if negotiation.status in ["ACCEPTED", "REJECTED"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Negotiation is already completed"
+        )
+
+    # 3. Use the product associated with this negotiation in DB as the source of truth
+    product_id = negotiation.product_id
+
+    # 4. Record buyer's response
+    db.add(
+        AuditEvent(
+            negotiation_id=negotiation.id,
+            event_type="BUYER_DECISION",
+            actor="BUYER_AGENT",
+            payload={
+                "buyer_price": str(request.buyer_price),
+                "quantity": request.quantity,
+                "message": request.message
+            }
+        )
+    )
+
+    db.commit()
+
+    # 5. Run the SAME deterministic negotiation engine
+    result = evaluate_negotiation(
+        db=db,
+        product_id=product_id,
+        buyer_price=request.buyer_price,
+        quantity=request.quantity,
+        negotiation_id=negotiation_id
+    )
+
+
+    if result["status"] == "ERROR":
+
+        status_code = 404
+
+        if result["message"] == "Insufficient inventory":
+            status_code = 409
+
+        raise HTTPException(
+            status_code=status_code,
+            detail=result["message"]
+        )
+
+    # 6. Prepare context for LLM
+    llm_context = {
+        "decision": result["status"],
+        "buyer_price": str(request.buyer_price),
+        "counter_price": (
+            str(result["counter_price"])
+            if result.get("counter_price")
+            else None
+        ),
+        "reason": result["reason"],
+        "violations": result.get("violations", []),
+        "discount_percent": (
+            str(result["discount_percent"])
+            if result.get("discount_percent")
+            else None
+        ),
+        "margin_percent": (
+            str(result["margin_percent"])
+            if result.get("margin_percent")
+            else None
+        )
+    }
+
+    # 7. LLM only generates conversational explanation
+    buyer_msg_text = (
+        f"The buyer offered ₹{request.buyer_price}. Message: '{request.message}'"
+        if request.message
+        else f"The buyer offered ₹{request.buyer_price}."
+    )
+    message = generate_negotiation_message(
+        buyer_message=buyer_msg_text,
+        policy_output=llm_context
+    )
+
+
+    # 8. Convert values for Pydantic response
+    counter_price = (
+        Decimal(result["counter_price"])
+        if result.get("counter_price")
+        else None
+    )
+
+    discount_percent = (
+        Decimal(result["discount_percent"])
+        if result.get("discount_percent")
+        else None
+    )
+
+    margin_percent = (
+        Decimal(result["margin_percent"])
+        if result.get("margin_percent")
+        else None
+    )
+
+    original_price = (
+        Decimal(result["original_price"])
+        if result.get("original_price")
+        else Decimal("0")
+    )
+
+    return NegotiationResponse(
+        negotiation_id=result["negotiation_id"],
+        status=result["status"],
+        product_id=request.product_id,
+        original_price=original_price,
+        buyer_price=request.buyer_price,
+        counter_price=counter_price,
+        discount_percent=discount_percent,
+        margin_percent=margin_percent,
+        reason=result["reason"],
+        message=message,
+        checks=result.get("checks", []),
+        violations=result.get("violations", [])
+    )
+
+
+@router.post(
+    "/{negotiation_id}/reject"
+)
+def reject_negotiation(
+    negotiation_id: str,
+    db: Session = Depends(get_db)
+):
+    # 1. Find existing negotiation
+    negotiation = (
+        db.query(Negotiation)
+        .filter(Negotiation.id == negotiation_id)
+        .first()
+    )
+
+    if not negotiation:
+        raise HTTPException(
+            status_code=404,
+            detail="Negotiation not found"
+        )
+
+    # 2. Make sure it isn't already completed
+    if negotiation.status in ["ACCEPTED", "REJECTED"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Negotiation is already completed"
+        )
+
+    # 3. Mark as REJECTED
+    negotiation.status = "REJECTED"
+
+    # 4. Record audit event
+    db.add(
+        AuditEvent(
+            negotiation_id=negotiation.id,
+            event_type="BUYER_DECISION",
+            actor="BUYER_AGENT",
+            payload={
+                "decision": "REJECT"
+            }
+        )
+    )
+
+    db.commit()
+
+    return {
+        "status": "REJECTED",
+        "negotiation_id": negotiation.id
+    }
+

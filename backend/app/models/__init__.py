@@ -5,6 +5,8 @@ from app.models.policy import MerchantPolicy
 from app.models.negotiation import Negotiation
 from app.models.offer import Offer
 from app.models.audit import AuditEvent
+from app.models.order import Order
+from app.models.payment import Payment
 
 __all__ = [
     "Merchant",
@@ -14,4 +16,6 @@ __all__ = [
     "Negotiation",
     "Offer",
     "AuditEvent",
+    "Order",
+    "Payment",
 ]

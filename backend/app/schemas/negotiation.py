@@ -6,6 +6,8 @@ class NegotiationRequest(BaseModel):
     product_id: str
     buyer_price: Decimal = Field(gt=0)
     quantity: int = Field(default=1, gt=0)
+    message: str | None = None
+
 
 
 class NegotiationResponse(BaseModel):
@@ -18,5 +20,7 @@ class NegotiationResponse(BaseModel):
     discount_percent: Decimal | None = None
     margin_percent: Decimal | None = None
     reason: str
+    message: str | None = None
     checks: list = []
     violations: list = []
+

@@ -1,14 +1,15 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "Haggle"
-    API_V1_STR: str = "/api/v1"
-    DATABASE_URL: str = "sqlite:///./sql_app.db"
-    SECRET_KEY: str = "secret_key_change_me"
 
-    class Config:
-        env_file = ".env"
+    DATABASE_URL: str
+    GEMINI_API_KEY: str
+
+    RAZORPAY_KEY_ID: str
+    RAZORPAY_KEY_SECRET: str
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
 settings = Settings()
