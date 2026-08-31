@@ -1,7 +1,7 @@
 import json
 from decimal import Decimal
 from sqlalchemy.orm import Session
-import google.generativeai as genai
+from app.services import llm_service
 
 from app.core.config import settings
 from app.models.product import Product
@@ -16,9 +16,7 @@ from app.services.negotiation_engine import (
 
 class MerchantAgent:
     def __init__(self):
-        # Configure Gemini API Key
-        genai.configure(api_key=settings.GEMINI_API_KEY)
-        self.model = genai.GenerativeModel("gemini-2.5-flash")
+        pass
 
     def negotiate(
         self,
@@ -121,13 +119,14 @@ Your ONLY job is to draft a polite, conversational message to the buyer explaini
             prompt_content += f"Previous negotiation history in this session:\n{json.dumps(history_summary, indent=2)}\n\n"
         prompt_content += f"Buyer offer: {float(buyer_price)} per unit for a quantity of {quantity}. Write the response message:"
 
-        # 4. QUERY GEMINI FOR DIALOGUE WRITING
+        # 4. QUERY CENTRALIZED LLM SERVICE WITH FALLBACK
         conversational_reason = ""
         try:
-            response = self.model.generate_content(prompt_content)
-            conversational_reason = response.text.strip()
+            conversational_reason = llm_service.generate_content(
+                prompt=prompt_content
+            )
         except Exception as e:
-            # Fallback to predefined template if API fails
+            # Fallback to predefined template if both API attempts fail
             if decision == "ACCEPT":
                 conversational_reason = f"We are happy to accept your offer of {float(buyer_price)} per unit. Let's proceed with the purchase."
             elif decision == "COUNTER":

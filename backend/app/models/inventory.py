@@ -12,12 +12,14 @@ class Inventory(Base):
         primary_key=True,
         default=lambda: str(uuid.uuid4()),
     )
+
     product_id = Column(
         String,
         ForeignKey("products.id"),
         nullable=False,
         unique=True,
     )
+
     quantity = Column(Integer, nullable=False, default=0)
     reserved_quantity = Column(Integer, nullable=False, default=0)
     updated_at = Column(

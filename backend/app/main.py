@@ -1,23 +1,28 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import orders
-from app.api import merchants
-from app.api import products
-from app.api import policies
-from app.api import negotiations
-from app.api import catalog
-from app.models.payment import Payment
-from app.api import payments
 from app.db.database import Base, engine
 
 from app.models.merchant import Merchant
 from app.models.product import Product
 from app.models.inventory import Inventory
 from app.models.policy import MerchantPolicy
+from app.models.negotiation import Negotiation
+from app.models.offer import Offer
+from app.models.audit import AuditEvent
 from app.models.order import Order
+from app.models.payment import Payment
+
+from app.api import merchants
+from app.api import products
+from app.api import policies
+from app.api import negotiations
+from app.api import catalog
+from app.api import orders
+from app.api import payments
 
 
-
+# Create all database tables
 Base.metadata.create_all(bind=engine)
 
 
@@ -27,7 +32,6 @@ app = FastAPI(
     description="AI-Native Merchant Negotiation Agent"
 )
 
-from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(
     CORSMiddleware,
@@ -38,7 +42,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 
 
 app.include_router(merchants.router)

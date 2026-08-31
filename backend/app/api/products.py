@@ -2,10 +2,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
+
 from app.models.merchant import Merchant
 from app.models.product import Product
 from app.models.inventory import Inventory
-from app.schemas.product import ProductCreate, ProductResponse
+
+from app.schemas.product import (
+    ProductCreate,
+    ProductResponse
+)
+
 
 router = APIRouter(
     prefix="/api/v1/products",
@@ -13,25 +19,94 @@ router = APIRouter(
 )
 
 
-@router.get("/", response_model=list[ProductResponse])
+# ============================================================
+# GET ALL PRODUCTS
+# ============================================================
+
+@router.get(
+    "/",
+    response_model=list[ProductResponse]
+)
 def list_products(
     merchant_id: str | None = None,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Product).filter(Product.active == True)
+    query = (
+        db.query(Product)
+        .filter(Product.active == True)
+    )
+
     if merchant_id:
-        query = query.filter(Product.merchant_id == merchant_id)
+        query = query.filter(
+            Product.merchant_id == merchant_id
+        )
+
     return query.all()
 
 
-@router.post("/", response_model=ProductResponse)
+# ============================================================
+# GET SINGLE PRODUCT
+# ============================================================
+
+@router.get(
+    "/{product_id}",
+    response_model=ProductResponse
+)
+def get_product(
+    product_id: str,
+    db: Session = Depends(get_db)
+):
+    product = (
+        db.query(Product)
+        .filter(
+            Product.id == product_id,
+            Product.active == True
+        )
+        .first()
+    )
+
+    if not product:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    return product
+
+
+# ============================================================
+# CREATE PRODUCT
+# ============================================================
+
+@router.post(
+    "/",
+    response_model=ProductResponse
+)
 def create_product(
     product_data: ProductCreate,
     db: Session = Depends(get_db)
 ):
-    merchant = db.query(Merchant).filter(Merchant.id == product_data.merchant_id).first()
+    # --------------------------------------------------------
+    # Check merchant
+    # --------------------------------------------------------
+
+    merchant = (
+        db.query(Merchant)
+        .filter(
+            Merchant.id == product_data.merchant_id
+        )
+        .first()
+    )
+
     if not merchant:
-        raise HTTPException(status_code=404, detail="Merchant not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Merchant not found"
+        )
+
+    # --------------------------------------------------------
+    # Create product
+    # --------------------------------------------------------
 
     product = Product(
         merchant_id=product_data.merchant_id,
@@ -44,7 +119,13 @@ def create_product(
     )
 
     db.add(product)
+
+    # Generate product.id before creating inventory
     db.flush()
+
+    # --------------------------------------------------------
+    # Create inventory
+    # --------------------------------------------------------
 
     inventory = Inventory(
         product_id=product.id,
@@ -53,7 +134,13 @@ def create_product(
     )
 
     db.add(inventory)
+
+    # --------------------------------------------------------
+    # Commit
+    # --------------------------------------------------------
+
     db.commit()
+
     db.refresh(product)
 
     return product

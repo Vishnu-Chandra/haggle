@@ -1,12 +1,5 @@
-from google import genai
-
-from app.core.config import settings
 from app.schemas.buyer import BuyerDecision
-
-
-client = genai.Client(
-    api_key=settings.GEMINI_API_KEY
-)
+from app.services import llm_service
 
 
 BUYER_SYSTEM_PROMPT = """
@@ -57,16 +50,13 @@ Merchant current offer:
 Should the buyer ACCEPT, COUNTER, or REJECT?
 """
 
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        config={
-            "system_instruction": BUYER_SYSTEM_PROMPT,
-            "response_mime_type": "application/json",
-            "response_schema": BuyerDecision
-        },
-        contents=prompt
+    response_text = llm_service.generate_content(
+        prompt=prompt,
+        system_instruction=BUYER_SYSTEM_PROMPT,
+        response_mime_type="application/json",
+        response_schema=BuyerDecision
     )
 
     return BuyerDecision.model_validate_json(
-        response.text
+        response_text
     )

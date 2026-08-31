@@ -5,6 +5,7 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str
     GEMINI_API_KEY: str
+    GROQ_API_KEY: str | None = None
 
     RAZORPAY_KEY_ID: str
     RAZORPAY_KEY_SECRET: str

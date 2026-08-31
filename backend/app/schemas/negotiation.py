@@ -24,3 +24,28 @@ class NegotiationResponse(BaseModel):
     checks: list = []
     violations: list = []
 
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class ChatResponse(BaseModel):
+    negotiation_id: str
+    intent: str
+    message: str
+    status: str
+    buyer_price: Decimal | None = None
+    counter_price: Decimal | None = None
+    bundle_price: Decimal | None = None
+
+
+class NegotiationStartRequest(BaseModel):
+    product_id: str
+    quantity: int = Field(default=1, gt=0)
+
+
+class NegotiationStartResponse(BaseModel):
+    negotiation_id: str
+    product_id: str
+    quantity: int
+    status: str
+    message: str

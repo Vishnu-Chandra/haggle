@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import api from "../services/api";
 
@@ -6,35 +6,56 @@ export default function Negotiate() {
   const { id } = useParams();
   const navigate = useNavigate();
 
+  const bottomRef = useRef(null);
+
   const [product, setProduct] = useState(null);
-  const [buyerPrice, setBuyerPrice] = useState("");
-  const [buyerMessage, setBuyerMessage] = useState("");
-  const [negotiationId, setNegotiationId] = useState(null);
-  const [result, setResult] = useState(null);
+
+  const [negotiationId, setNegotiationId] =
+    useState(null);
+
   const [messages, setMessages] = useState([]);
+
+  const [input, setInput] = useState("");
+
+  const [latestResult, setLatestResult] =
+    useState(null);
+
   const [loading, setLoading] = useState(true);
-  const [negotiating, setNegotiating] = useState(false);
+  const [sending, setSending] = useState(false);
+
   const [error, setError] = useState("");
 
-  // Load product
+  // ======================================================
+  // LOAD PRODUCT
+  // ======================================================
+
   useEffect(() => {
     async function loadProduct() {
       try {
-        const response = await api.get("/products/");
-
-        const foundProduct = response.data.find(
-          (product) => String(product.id) === String(id)
+        const response = await api.get(
+          `/products/${id}`
         );
 
-        if (!foundProduct) {
-          setError("Product not found.");
-          return;
-        }
+        setProduct(response.data);
 
-        setProduct(foundProduct);
+        setMessages([
+          {
+            actor: "MERCHANT_AGENT",
+            text:
+              `Hi! I'm ready to negotiate the ` +
+              `${response.data.name}. ` +
+              `You can ask about price, quantity, ` +
+              `bundles, or make an offer.`
+          }
+        ]);
+
       } catch (err) {
         console.error(err);
-        setError("Failed to load product.");
+
+        setError(
+          err.response?.data?.detail ||
+          "Unable to load product."
+        );
       } finally {
         setLoading(false);
       }
@@ -43,43 +64,78 @@ export default function Negotiate() {
     loadProduct();
   }, [id]);
 
-  // Start negotiation
-  const makeOffer = async () => {
-    if (!buyerPrice || Number(buyerPrice) <= 0) {
-      setError("Please enter a valid offer.");
-      return;
+  // ======================================================
+  // AUTO SCROLL
+  // ======================================================
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({
+      behavior: "smooth"
+    });
+  }, [messages]);
+
+  // ======================================================
+  // TEMPORARY SESSION CREATION
+  // ======================================================
+
+  async function ensureNegotiation() {
+    if (negotiationId) {
+      return negotiationId;
     }
 
-    setError("");
-    setNegotiating(true);
-
-    const price = Number(buyerPrice);
-    const textMsg = buyerMessage.trim();
-
-    setMessages([
+    const response = await api.post(
+      "/negotiations/start",
       {
-        actor: "BUYER_AGENT",
-        text: textMsg
-          ? `I can offer ₹${price.toFixed(2)}. ${textMsg}`
-          : `I can offer ₹${price.toFixed(2)}.`
-      }
-    ]);
-
-    try {
-      const response = await api.post("/negotiations/", {
         product_id: id,
-        buyer_price: price,
-        quantity: 1,
-        message: textMsg || undefined
-      });
+        quantity: 1
+      }
+    );
+
+    const newId =
+      response.data.negotiation_id;
+
+    setNegotiationId(newId);
+
+    return newId;
+  }
+
+  // ======================================================
+  // SEND MESSAGE
+  // ======================================================
+
+  async function sendMessage() {
+    const text = input.trim();
+
+    if (!text || sending) {
+      return;
+    }
+
+    setInput("");
+    setError("");
+    setSending(true);
+
+    setMessages((previous) => [
+      ...previous,
+      {
+        actor: "BUYER_AGENT",
+        text
+      }
+    ]);
+
+    try {
+      const sessionId =
+        await ensureNegotiation();
+
+      const response = await api.post(
+        `/negotiations/${sessionId}/chat`,
+        {
+          message: text
+        }
+      );
 
       const data = response.data;
 
-      console.log("Negotiation response:", data);
-
-      setNegotiationId(data.negotiation_id);
-      setResult(data);
-      setBuyerMessage(""); // clear message input
+      setLatestResult(data);
 
       setMessages((previous) => [
         ...previous,
@@ -88,34 +144,43 @@ export default function Negotiate() {
           text: data.message
         }
       ]);
+
     } catch (err) {
       console.error(err);
 
       setError(
         err.response?.data?.detail ||
-        "Negotiation failed."
+        "Unable to send message."
       );
     } finally {
-      setNegotiating(false);
+      setSending(false);
     }
-  };
+  }
 
-  // Accept merchant counter
-  const acceptCounter = async () => {
-    if (!negotiationId || !result?.counter_price) {
+  // ======================================================
+  // ACCEPT CURRENT COUNTER
+  // ======================================================
+
+  async function acceptCounter() {
+    if (
+      !negotiationId ||
+      !latestResult?.counter_price
+    ) {
       return;
     }
 
     setError("");
-    setNegotiating(true);
+    setSending(true);
 
-    const acceptedPrice = Number(result.counter_price);
+    const price = Number(
+      latestResult.counter_price
+    );
 
     setMessages((previous) => [
       ...previous,
       {
         actor: "BUYER_AGENT",
-        text: `I'll accept ₹${acceptedPrice.toFixed(2)}.`
+        text: `I accept ₹${price.toFixed(2)}.`
       }
     ]);
 
@@ -124,114 +189,16 @@ export default function Negotiate() {
         `/negotiations/${negotiationId}/respond`,
         {
           product_id: id,
-          buyer_price: acceptedPrice,
-          quantity: 1
-        }
-      );
-
-      const data = response.data;
-
-      console.log("Negotiation response:", data);
-
-      setResult(data);
-
-      setMessages((previous) => [
-        ...previous,
-        {
-          actor: "MERCHANT_AGENT",
-          text: data.message
-        }
-      ]);
-    } catch (err) {
-      console.error(err);
-
-      setError(
-        err.response?.data?.detail ||
-        "Unable to accept the offer."
-      );
-    } finally {
-      setNegotiating(false);
-    }
-  };
-
-  // Reject offer
-  const rejectOffer = async () => {
-    if (!negotiationId) {
-      return;
-    }
-
-    setError("");
-    setNegotiating(true);
-
-    setMessages((previous) => [
-      ...previous,
-      {
-        actor: "BUYER_AGENT",
-        text: "I decline this offer. I want to walk away."
-      }
-    ]);
-
-    try {
-      const response = await api.post(`/negotiations/${negotiationId}/reject`);
-      setResult({ status: "REJECT", message: "Negotiation terminated." });
-
-      setMessages((previous) => [
-        ...previous,
-        {
-          actor: "MERCHANT_AGENT",
-          text: "Negotiation closed. Thank you for your time."
-        }
-      ]);
-    } catch (err) {
-      console.error(err);
-      setError(
-        err.response?.data?.detail ||
-        "Unable to reject the offer."
-      );
-    } finally {
-      setNegotiating(false);
-    }
-  };
-
-  // Submit custom counter offer
-  const submitCounter = async () => {
-    if (!negotiationId || !buyerPrice || Number(buyerPrice) <= 0) {
-      setError("Please enter a valid counter-offer.");
-      return;
-    }
-
-    setError("");
-    setNegotiating(true);
-    const counterPrice = Number(buyerPrice);
-    const textMsg = buyerMessage.trim();
-
-    setMessages((previous) => [
-      ...previous,
-      {
-        actor: "BUYER_AGENT",
-        text: textMsg
-          ? `How about ₹${counterPrice.toFixed(2)}? ${textMsg}`
-          : `How about ₹${counterPrice.toFixed(2)}?`
-      }
-    ]);
-
-    try {
-      const response = await api.post(
-        `/negotiations/${negotiationId}/respond`,
-        {
-          product_id: id,
-          buyer_price: counterPrice,
+          buyer_price: price,
           quantity: 1,
-          message: textMsg || undefined
+          message:
+            `I accept the counter offer of ₹${price.toFixed(2)}.`
         }
       );
 
       const data = response.data;
-      console.log("Negotiation response:", data);
 
-      setResult(data);
-      setBuyerPrice(""); // clear price input
-      setBuyerMessage(""); // clear message input
+      setLatestResult(data);
 
       setMessages((previous) => [
         ...previous,
@@ -240,22 +207,41 @@ export default function Negotiate() {
           text: data.message
         }
       ]);
+
     } catch (err) {
       console.error(err);
+
       setError(
         err.response?.data?.detail ||
-        "Negotiation failed."
+        "Unable to accept offer."
       );
     } finally {
-      setNegotiating(false);
+      setSending(false);
     }
-  };
+  }
 
+  // ======================================================
+  // KEYBOARD
+  // ======================================================
+
+  function handleKeyDown(event) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      sendMessage();
+    }
+  }
+
+  // ======================================================
+  // LOADING
+  // ======================================================
 
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-        Loading product...
+        Loading...
       </div>
     );
   }
@@ -268,13 +254,18 @@ export default function Negotiate() {
     );
   }
 
+  // ======================================================
+  // UI
+  // ======================================================
+
   return (
     <div className="min-h-screen bg-slate-950 text-white">
 
-      {/* Header */}
+      {/* HEADER */}
 
       <header className="bg-slate-900 border-b border-slate-800">
-        <div className="max-w-6xl mx-auto px-6 py-5 flex items-center gap-12">
+
+        <div className="max-w-6xl mx-auto px-6 py-5 flex items-center justify-between">
 
           <button
             onClick={() => navigate("/")}
@@ -285,339 +276,299 @@ export default function Negotiate() {
 
           <button
             onClick={() => navigate("/")}
-            className="font-semibold hover:text-blue-400"
+            className="text-slate-300 hover:text-white"
           >
             Home
           </button>
 
         </div>
+
       </header>
 
 
-      <main className="max-w-5xl mx-auto px-6 py-10">
+      <main className="max-w-5xl mx-auto px-6 py-8">
 
-        {/* Product */}
+        {/* PRODUCT */}
 
-        <div className="mb-8">
+        <div className="mb-6">
 
-          <p className="text-blue-400 font-semibold text-sm">
-            AI-NATIVE COMMERCE
+          <p className="text-blue-400 text-sm font-semibold">
+            AI-NATIVE NEGOTIATION
           </p>
 
-          <h1 className="text-4xl font-bold mt-2">
-            Negotiate {product.name}
-          </h1>
+          <div className="flex items-end justify-between mt-2">
 
-          <p className="text-slate-400 mt-2">
-            {product.description || "No description available."}
-          </p>
+            <div>
 
-          <div className="mt-5">
-            <p className="text-sm text-slate-500">
-              Original Price
-            </p>
+              <h1 className="text-3xl font-bold">
+                {product.name}
+              </h1>
 
-            <p className="text-3xl font-bold">
-              ₹{product.price}
-            </p>
+              <p className="text-slate-400 mt-2">
+                {product.description}
+              </p>
+
+            </div>
+
+            <div className="text-right">
+
+              <p className="text-xs text-slate-500">
+                LISTED PRICE
+              </p>
+
+              <p className="text-3xl font-bold">
+                ₹{product.price}
+              </p>
+
+            </div>
+
           </div>
 
         </div>
 
 
-        {/* Negotiation */}
+        {/* CHAT CONTAINER */}
 
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
 
-          <div className="px-6 py-5 border-b border-slate-800">
+          {/* CHAT HEADER */}
 
-            <h2 className="text-2xl font-bold">
-              AI Negotiation
+          <div className="px-6 py-4 border-b border-slate-800">
+
+            <h2 className="font-semibold">
+              Merchant Negotiation Agent
             </h2>
 
-            <p className="text-slate-400 mt-1">
-              Buyer Agent ↔ Merchant Agent
+            <p className="text-sm text-slate-500 mt-1">
+              Ask about price, bundles,
+              quantity or product options.
             </p>
 
           </div>
 
 
-          {/* Chat */}
+          {/* MESSAGES */}
 
-          <div className="p-6 min-h-[350px] space-y-6">
+          <div className="h-[470px] overflow-y-auto p-6 space-y-6">
 
-            {messages.length === 0 && (
-              <div className="text-center py-20">
+            {messages.map(
+              (message, index) => {
 
-                <div className="text-5xl mb-4">
-                  🤝
-                </div>
+                const buyer =
+                  message.actor ===
+                  "BUYER_AGENT";
 
-                <p className="text-xl font-semibold">
-                  Ready to negotiate?
-                </p>
+                return (
+                  <div
+                    key={index}
+                    className={
+                      buyer
+                        ? "flex justify-end"
+                        : "flex justify-start"
+                    }
+                  >
 
-                <p className="text-slate-500 mt-2">
-                  Make an offer and let the merchant agent respond.
-                </p>
+                    <div className="max-w-[75%]">
 
-              </div>
-            )}
+                      <p
+                        className={
+                          buyer
+                            ? "text-right text-xs text-blue-400 mb-2"
+                            : "text-xs text-purple-400 mb-2"
+                        }
+                      >
+                        {buyer
+                          ? "BUYER"
+                          : "MERCHANT AGENT"}
+                      </p>
 
+                      <div
+                        className={
+                          buyer
+                            ? "bg-blue-600 rounded-2xl rounded-br-sm px-5 py-3"
+                            : "bg-slate-800 border border-slate-700 rounded-2xl rounded-bl-sm px-5 py-3"
+                        }
+                      >
+                        {message.text}
+                      </div>
 
-            {messages.map((message, index) => {
-
-              const isBuyer =
-                message.actor === "BUYER_AGENT";
-
-              return (
-                <div
-                  key={index}
-                  className={
-                    isBuyer
-                      ? "flex justify-end"
-                      : "flex justify-start"
-                  }
-                >
-
-                  <div className="max-w-xl">
-
-                    <p
-                      className={
-                        isBuyer
-                          ? "text-right text-xs text-blue-400 mb-2"
-                          : "text-xs text-purple-400 mb-2"
-                      }
-                    >
-                      {isBuyer
-                        ? "BUYER AGENT"
-                        : "MERCHANT AGENT"}
-                    </p>
-
-                    <div
-                      className={
-                        isBuyer
-                          ? "bg-blue-600 rounded-2xl rounded-br-sm px-5 py-4"
-                          : "bg-slate-800 border border-slate-700 rounded-2xl rounded-bl-sm px-5 py-4"
-                      }
-                    >
-                      {message.text}
                     </div>
 
                   </div>
+                );
+              }
+            )}
+
+            {sending && (
+
+              <div className="flex justify-start">
+
+                <div className="bg-slate-800 border border-slate-700 rounded-2xl px-5 py-3 text-slate-400">
+
+                  Merchant agent is thinking...
 
                 </div>
-              );
-            })}
+
+              </div>
+
+            )}
+
+            <div ref={bottomRef} />
 
           </div>
 
 
-          {/* Initial / Countering Input */}
+          {/* COUNTER CARD */}
 
-          {(!result || result?.status === "COUNTER") && (
+          {latestResult?.status ===
+            "COUNTER" &&
+            latestResult?.counter_price && (
 
-            <div className="border-t border-slate-800 p-6">
+              <div className="mx-6 mb-4 bg-slate-800 border border-slate-700 rounded-xl p-4 flex items-center justify-between">
 
-              <label className="block text-sm text-slate-400 mb-2">
-                {result ? "Make a Counter Offer" : "Your Offer"}
-              </label>
+                <div>
 
-              <div className="flex flex-col md:flex-row gap-3">
+                  <p className="text-xs text-purple-400">
+                    CURRENT COUNTER
+                  </p>
 
-                {/* Price Input */}
-                <div className="relative md:w-48 w-full">
-
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400">
+                  <p className="text-2xl font-bold mt-1">
                     ₹
-                  </span>
-
-                  <input
-                    type="number"
-                    min="1"
-                    value={buyerPrice}
-                    onChange={(e) =>
-                      setBuyerPrice(e.target.value)
+                    {
+                      latestResult.counter_price
                     }
-                    placeholder={result ? `Counter price` : "Offer price"}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-9 py-3 text-white outline-none focus:border-blue-500"
-                  />
+                  </p>
 
                 </div>
 
-                {/* Message Input */}
-                <div className="relative flex-1 w-full">
-
-                  <input
-                    type="text"
-                    value={buyerMessage}
-                    onChange={(e) =>
-                      setBuyerMessage(e.target.value)
-                    }
-                    placeholder="Add a message to the agent (optional)..."
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-white outline-none focus:border-blue-500"
-                  />
-
-                </div>
-
-                {/* Submit Button */}
                 <button
-                  type="button"
-                  onClick={result ? submitCounter : makeOffer}
-                  disabled={negotiating}
-                  className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-7 py-3 rounded-xl font-semibold whitespace-nowrap"
+                  onClick={acceptCounter}
+                  disabled={sending}
+                  className="bg-green-600 hover:bg-green-700 disabled:opacity-50 px-5 py-2.5 rounded-xl font-semibold"
                 >
-                  {negotiating
-                    ? "Negotiating..."
-                    : result ? "Submit Counter" : "Make Offer"}
+                  Accept Offer
                 </button>
 
               </div>
 
-            </div>
-          )}
+            )}
 
 
+          {/* ACCEPTED */}
 
-          {/* Counter Actions (Accept/Reject) */}
+          {latestResult?.status ===
+            "ACCEPT" && (
 
-          {result?.status === "COUNTER" && (
+              <div className="mx-6 mb-4 bg-green-950/30 border border-green-800 rounded-xl p-5">
 
-            <div className="border-t border-slate-800 p-6">
-
-              <div className="bg-slate-800 border border-slate-700 rounded-xl p-6">
-
-                <p className="text-sm text-blue-400 font-semibold">
-                  MERCHANT COUNTER OFFER
-                </p>
-
-                <p className="text-4xl font-bold mt-2">
-                  ₹{result.counter_price}
+                <p className="text-green-400 font-semibold">
+                  ✓ Deal Accepted
                 </p>
 
                 <p className="text-slate-400 mt-2">
-                  {result.reason}
+                  Final price
                 </p>
 
-                <div className="mt-6 flex gap-4">
-
-                  <button
-                    type="button"
-                    onClick={acceptCounter}
-                    disabled={negotiating}
-                    className="bg-green-600 hover:bg-green-700 disabled:opacity-50 px-7 py-3 rounded-xl font-semibold"
-                  >
-                    {negotiating
-                      ? "Processing..."
-                      : `Accept ₹${result.counter_price}`}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={rejectOffer}
-                    disabled={negotiating}
-                    className="bg-red-600 hover:bg-red-700 disabled:opacity-50 px-7 py-3 rounded-xl font-semibold"
-                  >
-                    Reject / Walk Away
-                  </button>
-
-                </div>
-
-              </div>
-
-            </div>
-          )}
-
-
-          {/* Rejected / Terminated */}
-
-          {(result?.status === "REJECT" || result?.status === "REJECTED") && (
-
-            <div className="border-t border-slate-800 p-6">
-
-              <div className="bg-red-950/40 border border-red-800 rounded-xl p-6">
-
-                <p className="text-red-400 font-semibold">
-                  ✕ NEGOTIATION TERMINATED
-                </p>
-
-                <p className="text-slate-400 mt-3">
-                  This negotiation session has been closed.
+                <p className="text-3xl font-bold">
+                  ₹
+                  {
+                    latestResult.buyer_price
+                  }
                 </p>
 
                 <button
-                  type="button"
-                  onClick={() => navigate("/")}
-                  className="mt-6 bg-slate-800 hover:bg-slate-700 px-7 py-3 rounded-xl font-semibold"
-                >
-                  Back to Catalog
-                </button>
-
-              </div>
-
-            </div>
-          )}
-
-
-
-          {/* Accepted */}
-
-          {result?.status === "ACCEPT" && (
-
-            <div className="border-t border-slate-800 p-6">
-
-              <div className="bg-green-950/40 border border-green-800 rounded-xl p-6">
-
-                <p className="text-green-400 font-semibold">
-                  ✓ NEGOTIATION ACCEPTED
-                </p>
-
-                <p className="text-slate-400 mt-3">
-                  Final negotiated price
-                </p>
-
-                <p className="text-4xl font-bold mt-1">
-                  ₹{result.buyer_price}
-                </p>
-
-                <p className="text-slate-400 mt-3">
-                  Discount: {result.discount_percent}%
-                  {" • "}
-                  Margin: {result.margin_percent}%
-                </p>
-
-                <button
-                  type="button"
                   onClick={() =>
                     navigate(
-                      `/order/${result.negotiation_id}`
+                      `/order/${negotiationId}`
                     )
                   }
-                  className="mt-6 bg-green-600 hover:bg-green-700 px-7 py-3 rounded-xl font-semibold"
+                  className="mt-4 bg-green-600 hover:bg-green-700 px-6 py-3 rounded-xl font-semibold"
                 >
                   Continue to Order →
                 </button>
 
               </div>
 
-            </div>
-          )}
+            )}
 
 
-          {/* Error */}
+          {/* ERROR */}
 
           {error && (
 
-            <div className="border-t border-slate-800 px-6 py-4">
+            <div className="mx-6 mb-4 bg-red-950/40 border border-red-900 rounded-xl p-3 text-red-400 text-sm">
+              {error}
+            </div>
 
-              <div className="bg-red-950/40 border border-red-900 rounded-xl p-4">
-                <p className="text-red-400">
-                  {error}
-                </p>
+          )}
+
+
+          {/* INPUT */}
+
+          {latestResult?.status !==
+            "ACCEPT" && (
+
+              <div className="border-t border-slate-800 p-4">
+
+                <div className="flex gap-3">
+
+                  <textarea
+                    value={input}
+                    onChange={(event) =>
+                      setInput(
+                        event.target.value
+                      )
+                    }
+                    onKeyDown={
+                      handleKeyDown
+                    }
+                    placeholder="Ask for a better price, bundle deal, quantity discount..."
+                    rows={2}
+                    disabled={sending}
+                    className="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 resize-none outline-none focus:border-blue-500 disabled:opacity-50"
+                  />
+
+                  <button
+                    onClick={sendMessage}
+                    disabled={
+                      sending ||
+                      !input.trim()
+                    }
+                    className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-6 rounded-xl font-semibold"
+                  >
+                    Send
+                  </button>
+
+                </div>
+
+                <div className="flex flex-wrap gap-2 mt-3">
+
+                  {[
+                    "Can you do ₹4200?",
+                    "Can I get a bundle discount?",
+                    "What if I buy 2?",
+                    "Do you have a better deal?"
+                  ].map((suggestion) => (
+
+                    <button
+                      key={suggestion}
+                      onClick={() =>
+                        setInput(
+                          suggestion
+                        )
+                      }
+                      className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-400 px-3 py-2 rounded-lg"
+                    >
+                      {suggestion}
+                    </button>
+
+                  ))}
+
+                </div>
+
               </div>
 
-            </div>
-          )}
+            )}
 
         </div>
 
