@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
 
 export default function Order() {
-  const { id } = useParams(); // negotiation_id
+  const { id } = useParams(); // negotiation_id or order_id
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
@@ -17,46 +17,80 @@ export default function Order() {
   const [paymentStatus, setPaymentStatus] = useState("PENDING"); // PENDING, SUCCESS, FAILED
 
   // --------------------------------------------------
-  // Load Negotiation & Create Order on Mount
+  // Load Negotiation / Order & Initialize Payment
   // --------------------------------------------------
   useEffect(() => {
     async function initializeCheckout() {
       try {
-        // 1. Fetch product catalog first to resolve product name/description
-        const productsResponse = await api.get("/products/");
+        setLoading(true);
+        setError("");
         
-        // 2. Fetch negotiation audit to find the accepted offer price and product_id
-        const auditResponse = await api.get(`/negotiations/${id}/audit`);
-        const auditEvents = auditResponse.data.events;
+        let createdOrder = null;
+        let productId = null;
         
-        // Find negotiation details from DB
-        const startEvent = auditEvents.find(e => e.event_type === "NEGOTIATION_STARTED");
-        if (!startEvent) {
-          throw new Error("Negotiation session is invalid or not started.");
+        // 1. Try to fetch as an existing Order ID first
+        try {
+          const orderRes = await api.get(`/orders/${id}`);
+          if (orderRes.data && orderRes.data.id) {
+            createdOrder = orderRes.data;
+            productId = createdOrder.product_id;
+          }
+        } catch {
+          // If 404, assume id is a negotiation_id
         }
-        
-        const productId = startEvent.payload.product_id;
-        const foundProduct = productsResponse.data.find(p => p.id === productId);
-        if (!foundProduct) {
-          throw new Error("Associated product not found in catalog.");
-        }
-        setProduct(foundProduct);
 
-        // 3. Create the internal Order record
-        const orderResponse = await api.post("/orders/", {
-          negotiation_id: id,
-          quantity: 1
-        });
-        const createdOrder = orderResponse.data;
+        // 2. If not an existing order, resolve from negotiation_id
+        if (!createdOrder) {
+          const auditResponse = await api.get(`/negotiations/${id}/audit`);
+          const auditEvents = auditResponse.data.events;
+          
+          const startEvent = auditEvents.find(e => e.event_type === "NEGOTIATION_STARTED");
+          if (!startEvent) {
+            throw new Error("Negotiation session is invalid or not started.");
+          }
+          
+          productId = startEvent.payload.product_id;
+
+          const acceptEvent = auditEvents.slice().reverse().find(e => 
+            e.event_type === "OFFER_ACCEPTED" || 
+            e.event_type === "BUNDLE_OFFER_GENERATED" ||
+            e.event_type === "COUNTER_OFFER_GENERATED"
+          );
+          const negotiatedQuantity = Number(
+            acceptEvent?.payload?.quantity || 
+            startEvent?.payload?.quantity || 
+            1
+          );
+
+          // Create the internal Order record using backend authority
+          const orderResponse = await api.post("/orders/", {
+            negotiation_id: id,
+            product_id: productId,
+            quantity: negotiatedQuantity
+          });
+          createdOrder = orderResponse.data;
+        }
+
         setOrder(createdOrder);
 
-        // 4. Create the Razorpay Payment session
+        // Fetch product information for visual summary
+        if (productId) {
+          try {
+            const prodRes = await api.get(`/products/${productId}`);
+            setProduct(prodRes.data);
+          } catch {
+            // Fallback product details if needed
+          }
+        }
+
+        // 3. Create the Razorpay Payment session
         const paymentResponse = await api.post(`/payments/orders/${createdOrder.id}`);
         setPaymentData(paymentResponse.data);
 
       } catch (err) {
         console.error(err);
         setError(
+          err.response?.data?.detail?.message ||
           err.response?.data?.detail || 
           err.message || 
           "Failed to initialize checkout. Is negotiation accepted?"
@@ -107,309 +141,222 @@ export default function Order() {
       amount: Math.round(Number(paymentData.amount) * 100), // in paise
       currency: paymentData.currency,
       name: "Haggle Store",
-      description: `Payment for Order #${order.id}`,
+      description: `Order #${order.id.slice(0, 8)}`,
       order_id: paymentData.razorpay_order_id,
       handler: async function (response) {
+        setProcessing(false);
         setVerifying(true);
         try {
           const verifyResponse = await api.post("/payments/verify", {
             razorpay_order_id: response.razorpay_order_id,
             razorpay_payment_id: response.razorpay_payment_id,
-            razorpay_signature: response.razorpay_signature
+            razorpay_signature: response.razorpay_signature,
           });
-          
+
           if (verifyResponse.data.status === "SUCCESS") {
             setPaymentStatus("SUCCESS");
           } else {
             setPaymentStatus("FAILED");
-            setError("Payment signature verification failed.");
+            setError("Payment verification failed on server.");
           }
         } catch (err) {
           console.error(err);
           setPaymentStatus("FAILED");
-          setError(err.response?.data?.detail || "Payment verification failed.");
+          setError(
+            err.response?.data?.detail || "Cryptographic signature verification failed."
+          );
         } finally {
           setVerifying(false);
-          setProcessing(false);
         }
       },
       prefill: {
-        name: "Demo User",
-        email: "demo@haggle.com",
-        contact: "9999999999"
+        name: "Test Customer",
+        email: "customer@example.com",
+        contact: "9999999999",
       },
       theme: {
-        color: "#2563EB"
+        color: "#2563eb",
       },
       modal: {
         ondismiss: function () {
           setProcessing(false);
-        }
-      }
+        },
+      },
     };
 
-    try {
-      const rzp = new window.Razorpay(options);
-      rzp.open();
-    } catch (err) {
-      console.error(rzpError);
-      setError("Unable to launch checkout modal.");
+    const paymentObject = new window.Razorpay(options);
+    paymentObject.on("payment.failed", function (response) {
       setProcessing(false);
-    }
-  };
-
-  // --------------------------------------------------
-  // Simulate Sandbox Payment Success (For developer convenience)
-  // --------------------------------------------------
-  const simulatePaymentSuccess = async () => {
-    if (!paymentData || !order) return;
-
-    setVerifying(true);
-    setProcessing(true);
-    setError("");
-
-    try {
-      const verifyResponse = await api.post("/payments/verify", {
-        razorpay_order_id: paymentData.razorpay_order_id,
-        razorpay_payment_id: `pay_mock_${Math.random().toString(36).substring(2, 11)}`,
-        razorpay_signature: "mock_signature_bypass_verified"
-      });
-
-      if (verifyResponse.data.status === "SUCCESS") {
-        setPaymentStatus("SUCCESS");
-      } else {
-        setPaymentStatus("FAILED");
-        setError("Sandbox payment simulation failed.");
-      }
-    } catch (err) {
-      console.error(err);
       setPaymentStatus("FAILED");
-      setError(err.response?.data?.detail || "Sandbox payment simulation failed.");
-    } finally {
-      setVerifying(false);
-      setProcessing(false);
-    }
+      setError(`Payment Failed: ${response.error.description}`);
+    });
+
+    paymentObject.open();
   };
 
   // --------------------------------------------------
-  // Loading State
-  // --------------------------------------------------
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-blue-500 mx-auto mb-4"></div>
-          <p className="text-slate-400">Initializing secure checkout session...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // --------------------------------------------------
-  // Error Page (If order setup failed)
-  // --------------------------------------------------
-  if (error && !order) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center px-6">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-md text-center">
-          <div className="text-red-500 text-5xl mb-4">⚠️</div>
-          <h2 className="text-2xl font-bold mb-2">Checkout Error</h2>
-          <p className="text-slate-400 text-sm mb-6">{error}</p>
-          <button
-            onClick={() => navigate("/")}
-            className="w-full bg-slate-800 hover:bg-slate-700 text-white px-5 py-3 rounded-xl font-semibold transition"
-          >
-            Back to Catalog
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // --------------------------------------------------
-  // Receipt Page (Success State)
-  // --------------------------------------------------
-  if (paymentStatus === "SUCCESS") {
-    return (
-      <div className="min-h-screen bg-slate-950 text-white">
-        {/* Header */}
-        <header className="bg-slate-900 border-b border-slate-800">
-          <div className="max-w-6xl mx-auto px-6 py-5 flex items-center justify-between">
-            <span className="text-2xl font-bold text-blue-400">HAGGLE</span>
-            <span className="text-green-400 font-semibold text-sm flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-green-400 animate-pulse"></span>
-              SECURE TRANSACTION COMPLETED
-            </span>
-          </div>
-        </header>
-
-        <main className="max-w-3xl mx-auto px-6 py-16">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden p-8 md:p-10 shadow-2xl">
-            
-            <div className="text-center mb-8">
-              <div className="inline-flex items-center justify-center h-20 w-20 rounded-full bg-green-950 border border-green-500 text-green-400 text-4xl mb-4 shadow-lg shadow-green-950/50">
-                ✓
-              </div>
-              <h1 className="text-3xl font-bold">Payment Successful!</h1>
-              <p className="text-slate-400 mt-2">Thank you for your purchase. Your order has been placed successfully.</p>
-            </div>
-
-            <div className="border-t border-slate-800 pt-6 space-y-4">
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-slate-400">Order ID</span>
-                <span className="font-mono text-white">{order.id}</span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-slate-400">Negotiation ID</span>
-                <span className="font-mono text-white">{id}</span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-slate-400">Payment Status</span>
-                <span className="text-green-400 font-semibold uppercase">PAID</span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-slate-400">Order Status</span>
-                <span className="text-blue-400 font-semibold uppercase">COMPLETED</span>
-              </div>
-            </div>
-
-            <div className="border-t border-slate-800 mt-6 pt-6 bg-slate-950/40 rounded-xl p-5 border border-slate-800/60">
-              <h3 className="font-semibold text-white mb-3">Item Details</h3>
-              <div className="flex justify-between items-start">
-                <div>
-                  <h4 className="font-semibold text-lg">{product?.name}</h4>
-                  <p className="text-xs text-slate-400 mt-0.5">{product?.brand}</p>
-                </div>
-                <div className="text-right">
-                  <p className="font-bold text-lg">₹{Number(order.unit_price).toFixed(2)}</p>
-                  <p className="text-xs text-slate-400 mt-0.5">Qty: {order.quantity}</p>
-                </div>
-              </div>
-              <div className="border-t border-slate-800/80 mt-4 pt-4 flex justify-between items-center">
-                <span className="font-semibold text-slate-400">Total Paid</span>
-                <span className="text-2xl font-bold text-white">₹{Number(order.total_amount).toFixed(2)}</span>
-              </div>
-            </div>
-
-            <div className="mt-8 flex flex-col md:flex-row gap-4">
-              <button
-                onClick={() => navigate(`/audit/${id}`)}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-semibold transition"
-              >
-                View Negotiation Audit Trail
-              </button>
-              <button
-                onClick={() => navigate("/")}
-                className="flex-1 bg-slate-800 hover:bg-slate-750 border border-slate-700 text-white py-3.5 rounded-xl font-semibold transition"
-              >
-                Back to Catalog
-              </button>
-            </div>
-
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  // --------------------------------------------------
-  // Checkout Checkout Page
+  // UI RENDER
   // --------------------------------------------------
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      {/* Header */}
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+      {/* Top Navbar */}
       <header className="bg-slate-900 border-b border-slate-800">
-        <div className="max-w-6xl mx-auto px-6 py-5 flex items-center gap-12">
-          <button
-            onClick={() => navigate("/")}
-            className="text-2xl font-bold text-blue-400"
+        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+          <Link
+            to="/"
+            className="text-xl font-extrabold text-blue-400 tracking-wider hover:text-blue-300 transition"
           >
             HAGGLE
-          </button>
-          <button
-            onClick={() => navigate("/")}
-            className="font-semibold hover:text-blue-400"
-          >
-            Home
-          </button>
+          </Link>
+          <div className="flex items-center gap-4 text-sm font-medium">
+            <Link to="/" className="text-slate-400 hover:text-slate-200">
+              Home
+            </Link>
+            <Link to="/cart" className="text-slate-400 hover:text-slate-200">
+              Cart
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-6 py-12">
-        <h1 className="text-3xl font-bold mb-2">Secure Checkout</h1>
-        <p className="text-slate-400 mb-8 text-sm">Complete payment securely for your negotiated deal.</p>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl p-8">
-          
-          {/* Order Summary */}
-          <div className="mb-8">
-            <h2 className="text-xl font-bold border-b border-slate-800 pb-4 mb-4">Order Summary</h2>
-            
-            <div className="flex justify-between items-start">
+      {/* Main Container */}
+      <main className="max-w-3xl mx-auto px-6 py-12 flex-1 w-full">
+        {loading ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center">
+            <div className="animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full mx-auto mb-4"></div>
+            <p className="text-slate-400">Initializing secure backend order & payment gateway...</p>
+          </div>
+        ) : error && !order ? (
+          <div className="bg-red-950/60 border border-red-800 text-red-300 rounded-2xl p-8 text-center shadow-xl">
+            <p className="text-lg font-bold mb-2">Checkout Error</p>
+            <p className="text-sm mb-6">{error}</p>
+            <button
+              onClick={() => navigate("/")}
+              className="bg-slate-800 hover:bg-slate-700 text-white font-semibold px-5 py-2.5 rounded-xl transition"
+            >
+              ← Return Home
+            </button>
+          </div>
+        ) : (
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 lg:p-10 shadow-2xl">
+            {/* Header Badge */}
+            <div className="flex items-center justify-between border-b border-slate-800 pb-6 mb-6">
               <div>
-                <h3 className="text-xl font-semibold text-white">{product?.name}</h3>
-                <p className="text-sm text-slate-400 mt-1">{product?.brand}</p>
-                <p className="text-xs text-slate-500 mt-1">{product?.description}</p>
+                <span className="text-xs font-bold uppercase tracking-wider text-blue-400 bg-blue-950/80 border border-blue-800 px-3 py-1 rounded-full">
+                  Secure Checkout
+                </span>
+                <h1 className="text-2xl font-black text-white mt-3">
+                  Order Summary
+                </h1>
               </div>
               <div className="text-right">
-                <span className="inline-block bg-green-950/60 border border-green-800 text-green-400 text-xs px-2.5 py-1 rounded-full font-semibold mb-2">
-                  Negotiated Price
+                <span className="text-xs text-slate-400 block uppercase font-semibold">
+                  Order Status
                 </span>
-                <p className="text-2xl font-bold text-white">₹{Number(order?.unit_price).toFixed(2)}</p>
-                <p className="text-xs text-slate-400 mt-1">Quantity: {order?.quantity}</p>
+                <span
+                  className={`text-xs font-bold uppercase px-2.5 py-1 rounded-full inline-block mt-1 ${
+                    paymentStatus === "SUCCESS"
+                      ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
+                      : paymentStatus === "FAILED"
+                      ? "bg-red-950 text-red-400 border border-red-800"
+                      : "bg-amber-950 text-amber-400 border border-amber-800"
+                  }`}
+                >
+                  {paymentStatus === "SUCCESS"
+                    ? "PAID & RESERVED"
+                    : paymentStatus === "FAILED"
+                    ? "PAYMENT FAILED"
+                    : "AWAITING PAYMENT"}
+                </span>
               </div>
             </div>
 
-            <div className="border-t border-slate-800 mt-6 pt-6 flex justify-between items-center">
-              <span className="font-semibold text-slate-400">Total Amount Due</span>
-              <span className="text-3xl font-bold text-blue-400">₹{Number(order?.total_amount).toFixed(2)}</span>
+            {/* Product & Financial Details (Backend Authoritative) */}
+            <div className="space-y-4 mb-8">
+              <div className="flex justify-between items-center py-2 border-b border-slate-800/60">
+                <span className="text-slate-400 text-sm">Product</span>
+                <span className="font-bold text-white text-base">
+                  {product ? product.name : "Negotiated Item"}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center py-2 border-b border-slate-800/60">
+                <span className="text-slate-400 text-sm">Quantity</span>
+                <span className="font-semibold text-slate-200">
+                  {order.quantity} unit{order.quantity > 1 ? "s" : ""}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center py-2 border-b border-slate-800/60">
+                <span className="text-slate-400 text-sm">Unit Price (Authoritative)</span>
+                <span className="font-semibold text-slate-200">
+                  ₹{parseFloat(order.unit_price).toFixed(2)}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-baseline pt-4">
+                <span className="text-base font-bold text-white">Total Amount Due</span>
+                <span className="text-3xl font-black text-blue-400">
+                  ₹{parseFloat(order.total_amount).toFixed(2)}
+                </span>
+              </div>
             </div>
+
+            {/* Error in Payment */}
+            {error && (
+              <div className="bg-red-950/60 border border-red-800 text-red-300 rounded-xl p-4 mb-6 text-sm">
+                {error}
+              </div>
+            )}
+
+            {/* Action Buttons based on Status */}
+            {paymentStatus === "SUCCESS" ? (
+              <div className="bg-emerald-950/40 border border-emerald-800 rounded-2xl p-6 text-center space-y-4">
+                <div className="text-4xl mb-2">🎉</div>
+                <h3 className="text-xl font-bold text-emerald-400">
+                  Payment Verified & Completed!
+                </h3>
+                <p className="text-sm text-slate-300">
+                  Your inventory has been secured and order recorded.
+                </p>
+                <div className="pt-2 flex justify-center gap-4">
+                  {order.negotiation_id && (
+                    <button
+                      onClick={() => navigate(`/audit/${order.negotiation_id}`)}
+                      className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2.5 px-6 rounded-xl text-sm transition shadow-lg"
+                    >
+                      View Immutable Audit Logs →
+                    </button>
+                  )}
+                  <button
+                    onClick={() => navigate("/")}
+                    className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold py-2.5 px-6 rounded-xl text-sm transition"
+                  >
+                    Back to Store
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <button
+                  onClick={handlePayment}
+                  disabled={processing || verifying}
+                  className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.99] disabled:opacity-50 text-white font-extrabold py-4 px-6 rounded-xl text-base transition shadow-xl flex items-center justify-center gap-2"
+                >
+                  {processing
+                    ? "Connecting to Razorpay..."
+                    : verifying
+                    ? "Verifying Signature..."
+                    : `Pay ₹${parseFloat(order.total_amount).toFixed(2)} via Razorpay`}
+                </button>
+
+                <p className="text-center text-xs text-slate-500">
+                  🔒 Encrypted and verified via HMAC SHA256 Signature.
+                </p>
+              </div>
+            )}
           </div>
-
-          {/* Error Message */}
-          {error && (
-            <div className="bg-red-950/40 border border-red-900 text-red-400 rounded-xl p-4 mb-6 text-sm">
-              {error}
-            </div>
-          )}
-
-          {/* Actions */}
-          <div className="space-y-4">
-            <button
-              onClick={handlePayment}
-              disabled={processing || verifying}
-              className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white py-4 rounded-xl font-semibold text-lg transition flex items-center justify-center gap-2"
-            >
-              {processing ? (
-                <>
-                  <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-white"></div>
-                  Launching Razorpay secure gateway...
-                </>
-              ) : verifying ? (
-                <>
-                  <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-white"></div>
-                  Verifying transaction signature...
-                </>
-              ) : (
-                <>💳 Pay Securely with Razorpay</>
-              )}
-            </button>
-
-            {/* Sandbox Simulation Mode Helper */}
-            <div className="border-t border-slate-850 mt-6 pt-6">
-              <p className="text-slate-500 text-xs mb-3 text-center uppercase tracking-wider font-semibold">Local Sandbox Dev Actions</p>
-              <button
-                type="button"
-                onClick={simulatePaymentSuccess}
-                disabled={processing || verifying}
-                className="w-full bg-slate-800 hover:bg-slate-750 text-slate-300 py-3 rounded-xl font-medium text-sm transition"
-              >
-                ⚡ Simulate Sandbox Payment Success (Bypass Razorpay Modal)
-              </button>
-            </div>
-          </div>
-
-        </div>
+        )}
       </main>
     </div>
   );

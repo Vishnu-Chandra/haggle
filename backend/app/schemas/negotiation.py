@@ -15,7 +15,11 @@ class NegotiationResponse(BaseModel):
     status: str
     product_id: str
     original_price: Decimal
+    original_total: Decimal | None = None
     buyer_price: Decimal
+    quantity: int = 1
+    unit_price: Decimal | None = None
+    total_amount: Decimal | None = None
     counter_price: Decimal | None = None
     discount_percent: Decimal | None = None
     margin_percent: Decimal | None = None
@@ -33,9 +37,17 @@ class ChatResponse(BaseModel):
     intent: str
     message: str
     status: str
+    quantity: int | None = None
+    unit_price: Decimal | None = None
+    total_amount: Decimal | None = None
+    original_total: Decimal | None = None
     buyer_price: Decimal | None = None
     counter_price: Decimal | None = None
     bundle_price: Decimal | None = None
+    savings: Decimal | None = None
+    discount_percent: Decimal | None = None
+    bundle_products: list | None = None
+
 
 
 class NegotiationStartRequest(BaseModel):

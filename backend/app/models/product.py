@@ -1,5 +1,6 @@
 import uuid
 from sqlalchemy import Column, String, Text, Numeric, Boolean, DateTime, ForeignKey
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.db.database import Base
 
@@ -32,4 +33,9 @@ class Product(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+    merchant = relationship(
+        "Merchant",
+        lazy="joined"
     )

@@ -34,6 +34,15 @@ from app.services.bundle_engine import (
     evaluate_bundle
 )
 
+from app.services.negotiation_service import (
+    calculate_minimum_allowed_price
+)
+
+from app.services.product_resolver import (
+    resolve_product
+)
+
+
 
 router = APIRouter(
     prefix="/api/v1/negotiations",
@@ -78,6 +87,8 @@ def negotiate(
     # Build LLM context
     llm_context = {
         "decision": result["status"],
+        "quantity": result.get("quantity", request.quantity),
+        "original_total": result.get("original_total"),
         "buyer_price": str(request.buyer_price),
         "counter_price": str(result["counter_price"]) if result.get("counter_price") else None,
         "reason": result["reason"],
@@ -109,7 +120,13 @@ def negotiate(
         status=result["status"],
         product_id=request.product_id,
         original_price=original_price,
+        original_total=(
+            Decimal(result["original_total"])
+            if result.get("original_total")
+            else None
+        ),
         buyer_price=request.buyer_price,
+        quantity=result.get("quantity", request.quantity),
         counter_price=counter_price,
         discount_percent=discount_percent,
         margin_percent=margin_percent,
@@ -320,17 +337,108 @@ def respond_to_negotiation(
             detail="Negotiation not found"
         )
 
-    # 2. Do not allow responses to completed negotiations
-    if negotiation.status in ["ACCEPTED", "REJECTED"]:
+    # 2. Do not allow responses to completed or cancelled negotiations
+    if negotiation.status in ["ACCEPTED", "REJECTED", "CANCELLED"]:
         raise HTTPException(
             status_code=409,
             detail="Negotiation is already completed"
         )
 
-    # 3. Use the product associated with this negotiation in DB as the source of truth
+    # 3. Check if this is an acceptance of an active bundle offer
+    pricing_events = (
+        db.query(AuditEvent)
+        .filter(
+            AuditEvent.negotiation_id == negotiation.id,
+            AuditEvent.event_type.in_([
+                "BUNDLE_OFFER_GENERATED",
+                "COUNTER_OFFER_GENERATED",
+                "POLICY_EVALUATION",
+                "BUNDLE_POLICY_EVALUATION"
+            ])
+        )
+        .all()
+    )
+
+    latest_pricing_event = pricing_events[-1] if pricing_events else None
+    bundle_events = [e for e in pricing_events if e.event_type == "BUNDLE_OFFER_GENERATED"]
+    latest_bundle_event = bundle_events[-1] if bundle_events else None
+
+    if latest_bundle_event and latest_bundle_event.payload:
+        b_payload = latest_bundle_event.payload
+        expected_bundle_price = Decimal(str(b_payload.get("bundle_price")))
+        
+        # Check if the buyer's response price matches the bundle offer price
+        if request.buyer_price == expected_bundle_price:
+            if latest_pricing_event and latest_pricing_event.id != latest_bundle_event.id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This bundle offer has expired or was replaced by a newer offer."
+                )
+
+
+            # Accept the bundle offer
+            negotiation.status = "ACCEPTED"
+
+            offer = Offer(
+                negotiation_id=negotiation.id,
+                original_price=Decimal(str(b_payload.get("original_total", expected_bundle_price))),
+                buyer_price=expected_bundle_price,
+                offered_price=expected_bundle_price,
+                discount_percent=Decimal(str(b_payload.get("discount_percent", 0))),
+                margin_percent=Decimal(str(b_payload.get("margin_percent", 0))),
+                status="ACCEPTED",
+                reason="bundle_offer_accepted"
+            )
+            db.add(offer)
+
+            db.add(
+                AuditEvent(
+                    negotiation_id=negotiation.id,
+                    event_type="OFFER_ACCEPTED",
+                    actor="POLICY_ENGINE",
+                    payload=sanitize_payload({
+                        "bundle_price": str(expected_bundle_price),
+                        "products": b_payload.get("products", []),
+                        "original_total": str(b_payload.get("original_total")),
+                        "discount_percent": str(b_payload.get("discount_percent")),
+                        "is_bundle": True
+                    })
+                )
+            )
+
+            db.commit()
+
+            message = f"Deal accepted! Your bundle total is ₹{expected_bundle_price}."
+            orig_tot = Decimal(str(b_payload.get("original_total", expected_bundle_price)))
+            disc_pct = Decimal(str(b_payload.get("discount_percent", 0)))
+            marg_pct = Decimal(str(b_payload.get("margin_percent", 0)))
+            resp_qty = request.quantity or 1
+            bundle_unit_price = (expected_bundle_price / Decimal(str(resp_qty))).quantize(Decimal("0.01"))
+
+            return NegotiationResponse(
+                negotiation_id=negotiation.id,
+                status="ACCEPT",
+                product_id=negotiation.product_id,
+                original_price=orig_tot,
+                original_total=orig_tot,
+                buyer_price=expected_bundle_price,
+                quantity=resp_qty,
+                unit_price=bundle_unit_price,
+                total_amount=expected_bundle_price,
+                counter_price=None,
+                discount_percent=disc_pct,
+                margin_percent=marg_pct,
+                reason="bundle_offer_accepted",
+                message=message,
+                checks=[],
+                violations=[]
+            )
+
+
+    # 4. Use the product associated with this negotiation in DB as the source of truth
     product_id = negotiation.product_id
 
-    # 4. Record buyer's response
+    # 5. Record buyer's response
     db.add(
         AuditEvent(
             negotiation_id=negotiation.id,
@@ -346,7 +454,7 @@ def respond_to_negotiation(
 
     db.commit()
 
-    # 5. Run the SAME deterministic negotiation engine
+    # 6. Run the SAME deterministic negotiation engine
     result = evaluate_negotiation(
         db=db,
         product_id=product_id,
@@ -355,22 +463,20 @@ def respond_to_negotiation(
         negotiation_id=negotiation_id
     )
 
-
     if result["status"] == "ERROR":
-
         status_code = 404
-
         if result["message"] == "Insufficient inventory":
             status_code = 409
-
         raise HTTPException(
             status_code=status_code,
             detail=result["message"]
         )
 
-    # 6. Prepare context for LLM
+    # 7. Prepare context for LLM
     llm_context = {
         "decision": result["status"],
+        "quantity": result.get("quantity", request.quantity),
+        "original_total": result.get("original_total"),
         "buyer_price": str(request.buyer_price),
         "counter_price": (
             str(result["counter_price"])
@@ -391,7 +497,7 @@ def respond_to_negotiation(
         )
     }
 
-    # 7. LLM only generates conversational explanation
+    # 8. LLM only generates conversational explanation
     buyer_msg_text = (
         f"The buyer offered ₹{request.buyer_price}. Message: '{request.message}'"
         if request.message
@@ -402,8 +508,7 @@ def respond_to_negotiation(
         policy_output=llm_context
     )
 
-
-    # 8. Convert values for Pydantic response
+    # 9. Convert values for Pydantic response
     counter_price = (
         Decimal(result["counter_price"])
         if result.get("counter_price")
@@ -428,12 +533,33 @@ def respond_to_negotiation(
         else Decimal("0")
     )
 
+    resp_qty = result.get("quantity", request.quantity) or 1
+    unit_price = (
+        (Decimal(str(request.buyer_price)) / Decimal(str(resp_qty))).quantize(Decimal("0.01"))
+        if result["status"] == "ACCEPT"
+        else None
+    )
+    total_amount = (
+        Decimal(str(request.buyer_price)).quantize(Decimal("0.01"))
+        if result["status"] == "ACCEPT"
+        else None
+    )
+
+
     return NegotiationResponse(
         negotiation_id=result["negotiation_id"],
         status=result["status"],
         product_id=request.product_id,
         original_price=original_price,
+        original_total=(
+            Decimal(result["original_total"])
+            if result.get("original_total")
+            else None
+        ),
         buyer_price=request.buyer_price,
+        quantity=resp_qty,
+        unit_price=unit_price,
+        total_amount=total_amount,
         counter_price=counter_price,
         discount_percent=discount_percent,
         margin_percent=margin_percent,
@@ -442,6 +568,7 @@ def respond_to_negotiation(
         checks=result.get("checks", []),
         violations=result.get("violations", [])
     )
+
 
 
 @router.post(
@@ -464,8 +591,8 @@ def reject_negotiation(
             detail="Negotiation not found"
         )
 
-    # 2. Make sure it isn't already completed
-    if negotiation.status in ["ACCEPTED", "REJECTED"]:
+    # 2. Make sure it isn't already completed or cancelled
+    if negotiation.status in ["ACCEPTED", "REJECTED", "CANCELLED"]:
         raise HTTPException(
             status_code=409,
             detail="Negotiation is already completed"
@@ -492,6 +619,64 @@ def reject_negotiation(
         "status": "REJECTED",
         "negotiation_id": negotiation.id
     }
+
+
+@router.post(
+    "/{negotiation_id}/cancel"
+)
+def cancel_negotiation(
+    negotiation_id: str,
+    db: Session = Depends(get_db)
+):
+    # 1. Find existing negotiation
+    negotiation = (
+        db.query(Negotiation)
+        .filter(Negotiation.id == negotiation_id)
+        .first()
+    )
+
+    if not negotiation:
+        raise HTTPException(
+            status_code=404,
+            detail="Negotiation not found"
+        )
+
+    # 2. Idempotent cancellation: if already cancelled, return 200 with status CANCELLED
+    if negotiation.status == "CANCELLED":
+        return {
+            "status": "CANCELLED",
+            "negotiation_id": negotiation.id
+        }
+
+    # 3. If already completed (ACCEPTED) or REJECTED, return 409
+    if negotiation.status in ["ACCEPTED", "REJECTED"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Negotiation is already completed"
+        )
+
+    # 4. Mark as CANCELLED
+    negotiation.status = "CANCELLED"
+
+    # 5. Record audit event
+    db.add(
+        AuditEvent(
+            negotiation_id=negotiation.id,
+            event_type="NEGOTIATION_CANCELLED",
+            actor="BUYER_AGENT",
+            payload={
+                "reason": "buyer_cancelled"
+            }
+        )
+    )
+
+    db.commit()
+
+    return {
+        "status": "CANCELLED",
+        "negotiation_id": negotiation.id
+    }
+
 
 
 @router.post(
@@ -527,12 +712,14 @@ def chat_with_merchant(
 
     if negotiation.status in [
         "ACCEPTED",
-        "REJECTED"
+        "REJECTED",
+        "CANCELLED"
     ]:
         raise HTTPException(
             status_code=409,
             detail="Negotiation is already completed"
         )
+
 
     # ---------------------------------------------------------
     # 3. Retrieve conversation history
@@ -583,6 +770,71 @@ def chat_with_merchant(
         "product_name"
     )
 
+    extracted_quantity = intent_data.get("quantity")
+    try:
+        quantity = (
+            int(extracted_quantity)
+            if extracted_quantity is not None
+            else None
+        )
+    except (TypeError, ValueError):
+        quantity = 0
+
+    # ---------------------------------------------------------
+    # Determine effective quantity across turns
+    # ---------------------------------------------------------
+    effective_quantity = None
+    if quantity is not None:
+        effective_quantity = quantity
+    else:
+        turn_events = (
+            db.query(AuditEvent)
+            .filter(
+                AuditEvent.negotiation_id == negotiation.id,
+                AuditEvent.event_type.in_([
+                    "CHAT_MESSAGE",
+                    "INVENTORY_CHECK",
+                    "POLICY_EVALUATION",
+                    "COUNTER_OFFER_GENERATED",
+                    "OFFER_ACCEPTED",
+                    "BUYER_DECISION"
+                ])
+            )
+            .all()
+        )
+        for ev in reversed(turn_events):
+            payload = ev.payload or {}
+            if isinstance(payload, dict):
+                qty_val = payload.get("quantity") or payload.get("requested_quantity")
+                if qty_val is not None:
+                    try:
+                        parsed_qty = int(qty_val)
+                        if parsed_qty > 0:
+                            effective_quantity = parsed_qty
+                            break
+                    except (ValueError, TypeError):
+                        pass
+
+        if effective_quantity is None:
+            start_event = (
+                db.query(AuditEvent)
+                .filter(
+                    AuditEvent.negotiation_id == negotiation.id,
+                    AuditEvent.event_type == "NEGOTIATION_STARTED"
+                )
+                .first()
+            )
+            if start_event and isinstance(start_event.payload, dict):
+                qty_val = start_event.payload.get("quantity")
+                if qty_val is not None:
+                    try:
+                        effective_quantity = int(qty_val)
+                    except (ValueError, TypeError):
+                        pass
+
+        if effective_quantity is None or effective_quantity <= 0:
+            effective_quantity = 1
+
     # ---------------------------------------------------------
     # 4. Record buyer message
     # ---------------------------------------------------------
@@ -595,12 +847,197 @@ def chat_with_merchant(
             payload={
                 "message": request.message,
                 "intent": intent,
-                "buyer_price": buyer_price
+                "buyer_price": buyer_price,
+                "quantity": quantity
             }
         )
     )
 
     db.commit()
+
+    if quantity is not None and quantity <= 0:
+        merchant_message = "Please provide a quantity greater than zero."
+        db.add(
+            AuditEvent(
+                negotiation_id=negotiation.id,
+                event_type="CHAT_RESPONSE",
+                actor="MERCHANT_AGENT",
+                payload={"intent": intent, "message": merchant_message}
+            )
+        )
+        db.commit()
+        return ChatResponse(
+            negotiation_id=negotiation.id,
+            intent=intent,
+            message=merchant_message,
+            status="REJECT",
+            quantity=quantity
+        )
+
+    # ---------------------------------------------------------
+    # 4b. PRICE INQUIRY / "DO THAT" / "WHAT IS THE PRICE FOR IT?"
+    # ---------------------------------------------------------
+    lower_msg = request.message.strip().lower()
+    inquiry_phrases = [
+        "do that", "yes", "okay", "go ahead", "check it",
+        "what is the price", "what's the price", "what is the price for it",
+        "how much", "what can you offer", "what's your best price",
+        "what is your best price", "how much for those",
+        "can you give me your best price", "best price",
+        "can you do better", "give me a better price",
+        "give me a discount", "give me discount"
+    ]
+    is_price_inquiry = (
+        intent == "PRICE_INQUIRY" or
+        (buyer_price is None and any(phrase in lower_msg for phrase in inquiry_phrases))
+    )
+
+    if is_price_inquiry and buyer_price is None:
+        product = (
+            db.query(Product)
+            .filter(Product.id == negotiation.product_id)
+            .first()
+        )
+        policy = (
+            db.query(MerchantPolicy)
+            .filter(MerchantPolicy.merchant_id == negotiation.merchant_id)
+            .first()
+        )
+
+        if not product or not policy:
+            raise HTTPException(status_code=404, detail="Product or policy not found")
+
+        # Inventory check
+        inventory = (
+            db.query(Inventory)
+            .filter(Inventory.product_id == product.id)
+            .first()
+        )
+        available_quantity = (
+            inventory.quantity - inventory.reserved_quantity
+            if inventory
+            else 0
+        )
+
+        if effective_quantity > available_quantity:
+            merchant_message = f"You requested {effective_quantity} units, but only {available_quantity} are currently available."
+            db.add(
+                AuditEvent(
+                    negotiation_id=negotiation.id,
+                    event_type="INVENTORY_CHECK",
+                    actor="SYSTEM",
+                    payload={
+                        "requested_quantity": effective_quantity,
+                        "available_quantity": available_quantity,
+                        "passed": False
+                    }
+                )
+            )
+            db.add(
+                AuditEvent(
+                    negotiation_id=negotiation.id,
+                    event_type="CHAT_RESPONSE",
+                    actor="MERCHANT_AGENT",
+                    payload={"intent": intent, "message": merchant_message}
+                )
+            )
+            db.commit()
+            return ChatResponse(
+                negotiation_id=negotiation.id,
+                intent=intent,
+                message=merchant_message,
+                status="REJECT",
+                quantity=effective_quantity
+            )
+
+        calc_result = calculate_minimum_allowed_price(
+            product=product,
+            policy=policy,
+            quantity=effective_quantity
+        )
+
+        if calc_result["status"] == "REJECT":
+            merchant_message = calc_result.get("message", "The requested quantity exceeds policy limits.")
+            db.add(
+                AuditEvent(
+                    negotiation_id=negotiation.id,
+                    event_type="CHAT_RESPONSE",
+                    actor="MERCHANT_AGENT",
+                    payload={"intent": intent, "message": merchant_message}
+                )
+            )
+            db.commit()
+            return ChatResponse(
+                negotiation_id=negotiation.id,
+                intent=intent,
+                message=merchant_message,
+                status="REJECT",
+                quantity=effective_quantity
+            )
+
+        counter_price = calc_result["counter_price"]
+        original_total = calc_result["original_total"]
+        discount_percent = calc_result["discount_percent"]
+        margin_percent = calc_result["margin_percent"]
+
+        negotiation.status = "COUNTERED"
+
+        db.add(
+            AuditEvent(
+                negotiation_id=negotiation.id,
+                event_type="COUNTER_OFFER_GENERATED",
+                actor="NEGOTIATION_ENGINE",
+                payload=sanitize_payload({
+                    "counter_price": str(counter_price),
+                    "quantity": effective_quantity,
+                    "original_total": str(original_total),
+                    "discount_percent": str(discount_percent),
+                    "margin_percent": str(margin_percent),
+                    "inquiry": True
+                })
+            )
+        )
+
+        llm_context = {
+            "decision": "COUNTER",
+            "product_name": product.name,
+            "quantity": effective_quantity,
+            "original_total": str(original_total),
+            "counter_price": str(counter_price),
+            "discount_percent": str(discount_percent),
+            "margin_percent": str(margin_percent)
+        }
+
+        merchant_message = generate_negotiation_message(
+            buyer_message=request.message,
+            policy_output=llm_context
+        )
+
+        db.add(
+            AuditEvent(
+                negotiation_id=negotiation.id,
+                event_type="CHAT_RESPONSE",
+                actor="MERCHANT_AGENT",
+                payload={
+                    "intent": intent,
+                    "message": merchant_message
+                }
+            )
+        )
+
+        db.commit()
+
+        return ChatResponse(
+            negotiation_id=negotiation.id,
+            intent=intent,
+            message=merchant_message,
+            status="COUNTER",
+            quantity=effective_quantity,
+            original_total=original_total,
+            buyer_price=None,
+            counter_price=counter_price,
+            discount_percent=discount_percent
+        )
 
     # ---------------------------------------------------------
     # 5. PRICE OFFER
@@ -608,11 +1045,12 @@ def chat_with_merchant(
 
     if intent == "PRICE_OFFER" and buyer_price is not None:
 
+
         result = evaluate_negotiation(
             db=db,
             product_id=negotiation.product_id,
             buyer_price=Decimal(str(buyer_price)),
-            quantity=1,
+            quantity=effective_quantity,
             negotiation_id=negotiation.id
         )
 
@@ -624,6 +1062,8 @@ def chat_with_merchant(
 
         llm_context = {
             "decision": result["status"],
+            "quantity": result.get("quantity"),
+            "original_total": result.get("original_total"),
             "buyer_price": str(
                 result["buyer_price"]
             ),
@@ -654,22 +1094,40 @@ def chat_with_merchant(
             policy_output=llm_context
         )
 
+        resp_qty = result.get("quantity") or 1
+        b_price = (
+            Decimal(str(result["buyer_price"]))
+            if result.get("buyer_price")
+            else None
+        )
+        unit_price = (
+            (b_price / Decimal(str(resp_qty))).quantize(Decimal("0.01"))
+            if (result["status"] == "ACCEPT" and b_price is not None)
+            else None
+        )
+        total_amount = b_price if result["status"] == "ACCEPT" else None
+
         return ChatResponse(
             negotiation_id=negotiation.id,
             intent=intent,
             message=merchant_message,
             status=result["status"],
-            buyer_price=(
-                Decimal(str(result["buyer_price"]))
-                if result.get("buyer_price")
+            quantity=result.get("quantity"),
+            unit_price=unit_price,
+            total_amount=total_amount,
+            original_total=(
+                Decimal(str(result["original_total"]))
+                if result.get("original_total")
                 else None
             ),
+            buyer_price=b_price,
             counter_price=(
                 Decimal(str(result["counter_price"]))
                 if result.get("counter_price")
                 else None
             )
         )
+
 
     # ---------------------------------------------------------
     # 6. NON-PRICE CONVERSATION
@@ -695,56 +1153,55 @@ def chat_with_merchant(
         else:
 
             # -----------------------------------------------
-            # BUNDLE: Product lookup
+            # BUNDLE: Product lookup using Hybrid Product Resolver
             # -----------------------------------------------
-
-            bundle_product = (
+            candidate_products = (
                 db.query(Product)
                 .filter(
+                    Product.merchant_id == negotiation.merchant_id,
                     Product.active == True,
-                    Product.name.ilike(
-                        f"%{requested_product_name}%"
-                    )
+                    Product.id != negotiation.product_id
                 )
-                .first()
+                .all()
             )
 
-            # Flexible keyword fallback if not found directly
-            if not bundle_product and requested_product_name:
-                words = [w.strip() for w in requested_product_name.split() if len(w.strip()) > 2]
-                for word in words:
-                    bundle_product = (
-                        db.query(Product)
-                        .filter(
-                            Product.active == True,
-                            (Product.name.ilike(f"%{word}%")) |
-                            (Product.brand.ilike(f"%{word}%")) |
-                            (Product.category.ilike(f"%{word}%"))
-                        )
-                        .first()
-                    )
-                    if bundle_product:
-                        break
+            all_catalog_products = (
+                db.query(Product)
+                .filter(Product.active == True)
+                .all()
+            )
 
-            if not bundle_product:
+            resolution = resolve_product(
+                query=requested_product_name,
+                candidate_products=candidate_products,
+                all_catalog_products=all_catalog_products
+            )
 
-                merchant_message = (
-                    f"I couldn't find a product matching "
-                    f"'{requested_product_name}'. "
-                    f"Could you clarify the product name?"
+            resolution_payload = {
+                "query": requested_product_name,
+                "status": resolution.status,
+            }
+            if resolution.product:
+                resolution_payload["resolved_product_id"] = resolution.product.id
+                resolution_payload["resolved_product_name"] = resolution.product.name
+                resolution_payload["method"] = resolution.method
+                if resolution.confidence is not None:
+                    resolution_payload["confidence"] = resolution.confidence
+
+            db.add(
+                AuditEvent(
+                    negotiation_id=negotiation.id,
+                    event_type="PRODUCT_RESOLUTION",
+                    actor="PRODUCT_RESOLVER",
+                    payload=sanitize_payload(resolution_payload)
                 )
+            )
 
-            elif (
-                bundle_product.merchant_id !=
-                negotiation.merchant_id
-            ):
-                merchant_message = (
-                    "That product isn't available from "
-                    "this merchant, so I can't include "
-                    "it in this bundle."
-                )
-
+            if resolution.status != "RESOLVED":
+                merchant_message = resolution.message
             else:
+                bundle_product = resolution.product
+
 
                 # -------------------------------------------
                 # BUNDLE: Inventory check
@@ -867,8 +1324,9 @@ def chat_with_merchant(
                         if bundle_result["status"] == "ACCEPT":
 
                             # --------------------------------
-                            # BUNDLE: Audit — offer generated
+                            # BUNDLE: Mark negotiation as COUNTERED (offer presented, not accepted)
                             # --------------------------------
+                            negotiation.status = "COUNTERED"
 
                             db.add(
                                 AuditEvent(
@@ -900,32 +1358,102 @@ def chat_with_merchant(
 
                         db.commit()
 
-                        bundle_price = bundle_result.get("bundle_price")
+                        bundle_price_val = bundle_result.get("bundle_price")
+                        savings_val = bundle_result.get("savings")
+                        discount_pct = bundle_result.get("discount_percent")
+
+                        # Return BUNDLE_OFFER status — never auto-accept
+                        # Buyer must explicitly call /respond to accept
+                        response_status = (
+                            "BUNDLE_OFFER"
+                            if bundle_result["status"] == "ACCEPT"
+                            else "REJECT"
+                        )
                         return ChatResponse(
                             negotiation_id=negotiation.id,
                             intent=intent,
                             message=merchant_message,
-                            status=bundle_result["status"],
-                            buyer_price=(
-                                Decimal(bundle_price)
-                                if bundle_price is not None
+                            status=response_status,
+                            buyer_price=None,
+                            counter_price=(
+                                Decimal(str(bundle_price_val))
+                                if bundle_price_val is not None
                                 else None
                             ),
-                            counter_price=None,
                             bundle_price=(
-                                Decimal(bundle_price)
-                                if bundle_price is not None
+                                Decimal(str(bundle_price_val))
+                                if bundle_price_val is not None
                                 else None
-                            )
+                            ),
+                            savings=(
+                                Decimal(str(savings_val))
+                                if savings_val is not None
+                                else None
+                            ),
+                            discount_percent=(
+                                Decimal(str(discount_pct))
+                                if discount_pct is not None
+                                else None
+                            ),
+                            bundle_products=bundle_result.get("products")
                         )
 
     elif intent == "QUANTITY_REQUEST":
 
-        merchant_message = (
-            "Sure. Tell me how many units you "
-            "would like to purchase and I can "
-            "check the available options."
-        )
+        if quantity is None:
+            merchant_message = "How many units would you like to purchase?"
+        else:
+            inventory = (
+                db.query(Inventory)
+                .filter(Inventory.product_id == negotiation.product_id)
+                .first()
+            )
+            available_quantity = (
+                inventory.quantity - inventory.reserved_quantity
+                if inventory
+                else 0
+            )
+            passed = inventory is not None and quantity <= available_quantity
+
+            db.add(
+                AuditEvent(
+                    negotiation_id=negotiation.id,
+                    event_type="INVENTORY_CHECK",
+                    actor="SYSTEM",
+                    payload={
+                        "requested_quantity": quantity,
+                        "available_quantity": available_quantity,
+                        "passed": passed
+                    }
+                )
+            )
+
+            if not passed:
+                merchant_message = (
+                    f"You requested {quantity} units, but only "
+                    f"{available_quantity} are currently available."
+                )
+                db.add(
+                    AuditEvent(
+                        negotiation_id=negotiation.id,
+                        event_type="CHAT_RESPONSE",
+                        actor="MERCHANT_AGENT",
+                        payload={"intent": intent, "message": merchant_message}
+                    )
+                )
+                db.commit()
+                return ChatResponse(
+                    negotiation_id=negotiation.id,
+                    intent=intent,
+                    message=merchant_message,
+                    status="REJECT",
+                    quantity=quantity
+                )
+
+            merchant_message = (
+                f"Sure. I can check pricing for {quantity} "
+                f"unit{'s' if quantity != 1 else ''}."
+            )
 
     elif intent == "PRODUCT_QUESTION":
 
@@ -979,6 +1507,7 @@ def chat_with_merchant(
         intent=intent,
         message=merchant_message,
         status="CONVERSATION",
+        quantity=quantity,
         buyer_price=None,
         counter_price=None
     )

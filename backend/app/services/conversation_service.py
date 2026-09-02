@@ -75,9 +75,41 @@ The financial decision and all prices MUST remain
 exactly as provided by the policy engine.
 """
 
-    return llm_service.generate_content(
+    message = llm_service.generate_content(
         prompt=prompt
     )
+    return _enforce_deterministic_prices(message, policy_output)
+
+
+def _enforce_deterministic_prices(message: str, policy_output: dict) -> str:
+    """Reject an LLM narration that introduces a non-engine INR price."""
+    allowed = {
+        str(value).replace(",", "")
+        for key, value in policy_output.items()
+        if key in {
+            "buyer_price", "counter_price", "bundle_price", "original_total",
+            "savings", "discount_percent", "margin_percent"
+        }
+        and value is not None
+    }
+    narrated_prices = {
+        value.replace(",", "")
+        for value in re.findall(r"₹\s*([0-9][0-9,]*(?:\.\d{1,2})?)", message)
+    }
+    if narrated_prices.issubset(allowed):
+        return message
+
+    quantity = policy_output.get("quantity")
+    counter_price = policy_output.get("counter_price")
+    bundle_price = policy_output.get("bundle_price")
+    buyer_price = policy_output.get("buyer_price")
+    if counter_price is not None:
+        return f"I can offer ₹{counter_price} for {quantity or 1} unit(s)."
+    if bundle_price is not None:
+        return f"The bundle price is ₹{bundle_price}."
+    if policy_output.get("decision") == "ACCEPT" and buyer_price is not None:
+        return f"Your offer of ₹{buyer_price} is accepted."
+    return message
 
 
 INTENT_PROMPT = """
@@ -92,6 +124,7 @@ Possible intents:
 PRICE_OFFER
 BUNDLE_REQUEST
 QUANTITY_REQUEST
+PRICE_INQUIRY
 PRODUCT_QUESTION
 ACCEPT_COUNTER
 REJECT_COUNTER
@@ -106,7 +139,7 @@ Required JSON format:
   "intent": "PRICE_OFFER",
   "buyer_price": 4200,
   "product_name": null,
-  "quantity": 1
+  "quantity": null
 }
 
 Examples:
@@ -118,7 +151,7 @@ Examples:
      "intent": "PRICE_OFFER",
      "buyer_price": 4200,
      "product_name": null,
-     "quantity": 1
+     "quantity": null
    }
 
 2. Decimal Price offer:
@@ -128,7 +161,7 @@ Examples:
      "intent": "PRICE_OFFER",
      "buyer_price": 4634.15,
      "product_name": null,
-     "quantity": 1
+     "quantity": null
    }
 
 3. Bundle request without product:
@@ -138,7 +171,7 @@ Examples:
      "intent": "BUNDLE_REQUEST",
      "buyer_price": null,
      "product_name": null,
-     "quantity": 1
+     "quantity": null
    }
 
 4. Bundle request with product:
@@ -148,7 +181,7 @@ Examples:
      "intent": "BUNDLE_REQUEST",
      "buyer_price": null,
      "product_name": "mouse",
-     "quantity": 1
+     "quantity": null
    }
 
 5. Accepting counter offer:
@@ -158,7 +191,7 @@ Examples:
      "intent": "ACCEPT_COUNTER",
      "buyer_price": null,
      "product_name": null,
-     "quantity": 1
+     "quantity": null
    }
 
 6. Rejecting counter offer:
@@ -168,22 +201,65 @@ Examples:
      "intent": "REJECT_COUNTER",
      "buyer_price": null,
      "product_name": null,
-     "quantity": 1
+     "quantity": null
+   }
+
+7. Quantity price offer (the price is the total for all requested units):
+   Buyer: "I'll buy 3 shirts for ₹2500."
+   Output:
+   {
+     "intent": "PRICE_OFFER",
+     "buyer_price": 2500,
+     "product_name": "shirt",
+     "quantity": 3
+   }
+
+8. Quantity request without a price:
+   Buyer: "I need two shirts." or "Can you give me a discount if I buy 3?" or "What if I buy 2?"
+   Output:
+   {
+     "intent": "QUANTITY_REQUEST",
+     "buyer_price": null,
+     "product_name": "shirt",
+     "quantity": 2
+   }
+
+9. Follow-up confirmation to check price ("do that", "yes", "okay", "go ahead"):
+   Previous conversation discusses checking pricing for quantity or bundle.
+   Buyer: "do that" or "yes" or "okay" or "go ahead" or "check it"
+   Output:
+   {
+     "intent": "PRICE_INQUIRY",
+     "buyer_price": null,
+     "product_name": null,
+     "quantity": null
+   }
+
+10. Asking for price / quote on current context ("what is the price for it?", "how much?"):
+   Buyer: "What is the price for it?" or "How much?" or "What can you offer?" or "What's your best price?" or "How much for those?"
+   Output:
+   {
+     "intent": "PRICE_INQUIRY",
+     "buyer_price": null,
+     "product_name": null,
+     "quantity": null
    }
 
 Rules:
 
 1. If the buyer proposes, mentions, or offers a target price to pay (e.g., "4200", "₹4200", "4200 rupees", "offer is 4200", "4634.15"), intent MUST be "PRICE_OFFER" and buyer_price MUST be the numerical value (float/int).
 2. Extract product_name when the buyer mentions a specific product to bundle or inquire about. If no product is mentioned, product_name must be null.
-3. If the buyer mentions a quantity (e.g. "two mice", "3 units"), extract it as quantity (integer). Default to 1 if not mentioned.
-4. If no price is proposed by the buyer, buyer_price must be null.
-5. Use previous conversation to understand short messages.
-6. Never calculate discounts.
-7. Never calculate margins.
-8. Never invent prices.
-9. Never decide ACCEPT, COUNTER, or REJECT.
-10. Never override merchant policies.
-11. All monetary values are INR.
+3. Extract a quantity only when the buyer explicitly states one in the current message. Understand numeric and word forms such as "3", "three", "two units", "2". If absent, quantity must be null; never default it to 1.
+4. If no price is proposed by the buyer, buyer_price must be null. A price paired with a quantity (for example, "3 for ₹2500") is the total offer, never a per-unit amount.
+5. If the buyer asks for a quote or asks to proceed with pricing (e.g. "do that", "what is the price for it?", "how much?", "what can you offer?", "what's your best price?"), intent is "PRICE_INQUIRY" and buyer_price is null.
+6. Use previous conversation to understand short messages like "do that", "yes", "add the mouse".
+7. Never calculate discounts.
+8. Never calculate margins.
+9. Never invent prices.
+10. Never decide ACCEPT, COUNTER, or REJECT.
+11. Never override merchant policies.
+12. All monetary values are INR.
+
 
 Return ONLY JSON.
 """
@@ -241,5 +317,5 @@ Current buyer message:
         "intent": data.get("intent", "OTHER"),
         "buyer_price": data.get("buyer_price"),
         "product_name": data.get("product_name"),
-        "quantity": data.get("quantity") or 1
+        "quantity": data.get("quantity")
     }

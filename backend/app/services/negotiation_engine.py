@@ -62,6 +62,14 @@ def evaluate_negotiation(
             "message": "Product not found"
         }
 
+    if quantity <= 0:
+        return {
+            "status": "REJECT",
+            "reason": "invalid_quantity",
+            "message": "Please provide a quantity greater than zero.",
+            "quantity": quantity,
+        }
+
     # 2. Check inventory
     inventory = (
         db.query(Inventory)
@@ -81,29 +89,7 @@ def evaluate_negotiation(
         inventory.quantity - inventory.reserved_quantity
     )
 
-    if quantity > available_quantity:
-        return {
-            "status": "REJECT",
-            "reason": "insufficient_inventory",
-            "message": "Insufficient inventory"
-        }
-
-    # 3. Get merchant policy
-    policy = (
-        db.query(MerchantPolicy)
-        .filter(
-            MerchantPolicy.merchant_id == product.merchant_id
-        )
-        .first()
-    )
-
-    if not policy:
-        return {
-            "status": "ERROR",
-            "message": "Merchant policy not configured"
-        }
-
-    # 4. Create or fetch negotiation session
+    # 3. Create or fetch negotiation session before auditing inventory.
     if negotiation_id:
         negotiation = (
             db.query(Negotiation)
@@ -159,10 +145,53 @@ def evaluate_negotiation(
             payload={
                 "requested_quantity": quantity,
                 "available_quantity": available_quantity,
-                "passed": True
+                "passed": quantity <= available_quantity
             }
         )
     )
+
+    original_price = money(Decimal(str(product.price)))
+    original_total = money(original_price * quantity)
+    cost_total = money(Decimal(str(product.cost_price)) * quantity)
+
+    if quantity > available_quantity:
+        db.commit()
+        return {
+            "negotiation_id": negotiation.id,
+            "status": "REJECT",
+            "product_name": product.name,
+            "quantity": quantity,
+            "original_price": format_decimal(original_price),
+            "original_total": format_decimal(original_total),
+            "buyer_price": format_decimal(buyer_price),
+            "counter_price": None,
+            "discount_percent": None,
+            "margin_percent": None,
+            "reason": "insufficient_inventory",
+            "message": f"We only have {available_quantity} units available.",
+            "checks": [],
+            "violations": [{
+                "rule": "inventory",
+                "requested_quantity": quantity,
+                "available_quantity": available_quantity,
+                "message": "Insufficient inventory"
+            }]
+        }
+
+    # 4. Get merchant policy
+    policy = (
+        db.query(MerchantPolicy)
+        .filter(
+            MerchantPolicy.merchant_id == product.merchant_id
+        )
+        .first()
+    )
+
+    if not policy:
+        return {
+            "status": "ERROR",
+            "message": "Merchant policy not configured"
+        }
 
     # 5. Check if negotiation is enabled
     if not policy.negotiation_enabled:
@@ -183,7 +212,9 @@ def evaluate_negotiation(
         return {
             "negotiation_id": negotiation.id,
             "status": "REJECT",
-            "original_price": format_decimal(product.price),
+            "quantity": quantity,
+            "original_price": format_decimal(original_price),
+            "original_total": format_decimal(original_total),
             "buyer_price": format_decimal(buyer_price),
             "counter_price": None,
             "discount_percent": None,
@@ -195,8 +226,8 @@ def evaluate_negotiation(
 
     # 6. Validate buyer offer
     validation = validate_offer(
-        original_price=product.price,
-        cost_price=product.cost_price,
+        original_price=original_total,
+        cost_price=cost_total,
         offered_price=buyer_price,
         max_discount_percent=policy.max_discount_percent,
         min_margin_percent=policy.min_margin_percent,
@@ -212,6 +243,9 @@ def evaluate_negotiation(
             payload=sanitize_payload({
                 "checks": validation["checks"],
                 "violations": validation["violations"],
+                "quantity": quantity,
+                "original_total": str(original_total),
+                "buyer_total": str(buyer_price),
                 "discount_percent": str(validation["discount_percent"]),
                 "margin_percent": str(validation["margin_percent"])
             })
@@ -224,7 +258,7 @@ def evaluate_negotiation(
 
         offer = Offer(
             negotiation_id=negotiation.id,
-            original_price=product.price,
+            original_price=original_total,
             buyer_price=buyer_price,
             offered_price=buyer_price,
             discount_percent=validation["discount_percent"],
@@ -240,7 +274,9 @@ def evaluate_negotiation(
                 event_type="OFFER_ACCEPTED",
                 actor="POLICY_ENGINE",
                 payload={
-                    "price": str(buyer_price)
+                    "price": str(buyer_price),
+                    "quantity": quantity,
+                    "original_total": str(original_total)
                 }
             )
         )
@@ -250,7 +286,9 @@ def evaluate_negotiation(
             "negotiation_id": negotiation.id,
             "status": "ACCEPT",
             "product_name": product.name,
-            "original_price": format_decimal(product.price),
+            "quantity": quantity,
+            "original_price": format_decimal(original_price),
+            "original_total": format_decimal(original_total),
             "buyer_price": format_decimal(buyer_price),
             "counter_price": None,
             "discount_percent": format_decimal(validation["discount_percent"]),
@@ -262,8 +300,8 @@ def evaluate_negotiation(
 
     # 8. COUNTER / REJECT (generate counter offer)
     counter = generate_counter_offer(
-        original_price=product.price,
-        cost_price=product.cost_price,
+        original_price=original_total,
+        cost_price=cost_total,
         buyer_price=buyer_price,
         max_discount_percent=policy.max_discount_percent,
         min_margin_percent=policy.min_margin_percent,
@@ -275,7 +313,7 @@ def evaluate_negotiation(
 
         offer = Offer(
             negotiation_id=negotiation.id,
-            original_price=product.price,
+            original_price=original_total,
             buyer_price=buyer_price,
             offered_price=counter["counter_price"],
             discount_percent=counter["discount_percent"],
@@ -293,6 +331,8 @@ def evaluate_negotiation(
                 payload={
                     "buyer_price": str(buyer_price),
                     "counter_price": str(counter["counter_price"]),
+                    "quantity": quantity,
+                    "original_total": str(original_total),
                     "discount_percent": str(counter["discount_percent"]),
                     "margin_percent": str(counter["margin_percent"])
                 }
@@ -317,9 +357,11 @@ def evaluate_negotiation(
 
     return {
         "negotiation_id": negotiation.id,
-        "status": counter["status"],
-        "product_name": product.name,
-        "original_price": format_decimal(product.price),
+            "status": counter["status"],
+            "product_name": product.name,
+        "quantity": quantity,
+        "original_price": format_decimal(original_price),
+        "original_total": format_decimal(original_total),
         "buyer_price": format_decimal(buyer_price),
         "counter_price": format_decimal(counter.get("counter_price")),
         "discount_percent": format_decimal(counter.get("discount_percent")),

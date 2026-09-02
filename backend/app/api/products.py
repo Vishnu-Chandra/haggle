@@ -144,3 +144,23 @@ def create_product(
     db.refresh(product)
 
     return product
+
+
+# ============================================================
+# GET PRODUCT RECOMMENDATIONS (CONTEXTUAL)
+# ============================================================
+
+@router.get(
+    "/{product_id}/recommendations"
+)
+def get_product_recommendations(
+    product_id: str,
+    limit: int = 5,
+    db: Session = Depends(get_db)
+):
+    from app.services.customer_recommendation_engine import get_product_context_recommendations
+    return get_product_context_recommendations(
+        db=db,
+        product_id=product_id,
+        limit=limit
+    )

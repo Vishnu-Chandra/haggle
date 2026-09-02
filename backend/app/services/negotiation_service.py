@@ -61,6 +61,68 @@ def calculate_max_discount_price(
     return money(minimum_price)
 
 
+def calculate_minimum_allowed_price(
+    product,
+    policy,
+    quantity: int = 1
+) -> dict:
+    unit_price = money(Decimal(str(product.price)))
+    unit_cost = money(Decimal(str(product.cost_price)))
+    quantity = int(quantity)
+
+    original_total = money(unit_price * quantity)
+    cost_total = money(unit_cost * quantity)
+
+    max_discount_percent = Decimal(str(policy.max_discount_percent))
+    min_margin_percent = Decimal(str(policy.min_margin_percent))
+    max_order_value = Decimal(str(policy.max_order_value))
+
+    discount_floor = calculate_max_discount_price(
+        original_total,
+        max_discount_percent
+    )
+
+    margin_floor = calculate_minimum_price(
+        cost_total,
+        min_margin_percent
+    )
+
+    minimum_allowed_price = money(max(discount_floor, margin_floor))
+
+    if minimum_allowed_price > max_order_value:
+        return {
+            "status": "REJECT",
+            "reason": "exceeds_max_order_value",
+            "message": "The total order value exceeds the merchant's allowed limit.",
+            "quantity": quantity,
+            "original_total": original_total,
+            "minimum_allowed_price": minimum_allowed_price,
+            "allowed_max_order_value": max_order_value
+        }
+
+    margin_percent = calculate_margin(
+        minimum_allowed_price,
+        cost_total
+    )
+
+    discount_percent = money(
+        ((original_total - minimum_allowed_price) / original_total) * Decimal("100")
+    )
+
+    return {
+        "status": "COUNTER",
+        "reason": "minimum_allowed_price_inquiry",
+        "quantity": quantity,
+        "original_total": original_total,
+        "counter_price": minimum_allowed_price,
+        "discount_percent": discount_percent,
+        "margin_percent": margin_percent,
+        "discount_floor": discount_floor,
+        "margin_floor": margin_floor
+    }
+
+
+
 def validate_offer(
     original_price: Decimal,
     cost_price: Decimal,

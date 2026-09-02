@@ -58,7 +58,7 @@ def chat(negotiation_id, message):
     return r.status_code, body
 
 
-def test(name, condition, details=""):
+def check_test(name, condition, details=""):
     global passed, failed
     status = "PASS" if condition else "FAIL"
     if condition:
@@ -71,297 +71,274 @@ def test(name, condition, details=""):
     return condition
 
 
-# ===========================================================
-# TEST 1: Bundle request without product name
-# ===========================================================
+def run_manual_bundle_tests():
+    global passed, failed
 
-print("\nTEST 1: Bundle request without product name")
+    # ===========================================================
+    # TEST 1: Bundle request without product name
+    # ===========================================================
+    print("\nTEST 1: Bundle request without product name")
+    try:
+        nid = start_session(SHIRT_ID)
+        code, data = chat(nid, "Can I get a bundle discount?")
 
-try:
-    nid = start_session(SHIRT_ID)
-    code, data = chat(nid, "Can I get a bundle discount?")
+        check_test(
+            "Status 200",
+            code == 200,
+            f"got {code}"
+        )
+        check_test(
+            "Intent is BUNDLE_REQUEST",
+            data.get("intent") == "BUNDLE_REQUEST",
+            f"got {data.get('intent')}"
+        )
+        check_test(
+            "No bundle_price yet",
+            data.get("bundle_price") is None,
+            f"got {data.get('bundle_price')}"
+        )
+    except Exception as e:
+        check_test("TEST 1", False, str(e))
 
-    test(
-        "Status 200",
-        code == 200,
-        f"got {code}"
-    )
-    test(
-        "Intent is BUNDLE_REQUEST",
-        data.get("intent") == "BUNDLE_REQUEST",
-        f"got {data.get('intent')}"
-    )
-    test(
-        "No bundle_price yet",
-        data.get("bundle_price") is None,
-        f"got {data.get('bundle_price')}"
-    )
-except Exception as e:
-    test("TEST 1", False, str(e))
+    # ===========================================================
+    # TEST 2: Bundle request with valid product name (mouse)
+    # ===========================================================
+    print("\nTEST 2: Bundle request with product name (mouse)")
+    try:
+        nid = start_session(SHIRT_ID)
+        # First ask for bundle
+        chat(nid, "Can I get a bundle discount?")
+        # Then specify product
+        code, data = chat(nid, "Add the mouse.")
 
-# ===========================================================
-# TEST 2: Bundle request with valid product name (mouse)
-# ===========================================================
+        check_test(
+            "Status 200",
+            code == 200,
+            f"got {code}"
+        )
+        check_test(
+            "Intent is BUNDLE_REQUEST",
+            data.get("intent") == "BUNDLE_REQUEST",
+            f"got {data.get('intent')}"
+        )
+        check_test(
+            "Status is ACCEPT",
+            data.get("status") == "ACCEPT",
+            f"got {data.get('status')}"
+        )
+        check_test(
+            "bundle_price is 2125.00",
+            data.get("bundle_price") == "2125.00",
+            f"got {data.get('bundle_price')}"
+        )
+        check_test(
+            "buyer_price is the deterministic bundle price",
+            data.get("buyer_price") == "2125.00",
+            f"got {data.get('buyer_price')}"
+        )
+        msg_safe = data.get("message", "").encode("ascii", "replace").decode()
+        check_test(
+            "Message mentions price",
+            "2125" in data.get("message", "").replace(",", ""),
+            f"message: {msg_safe[:80]}"
+        )
+    except Exception as e:
+        check_test("TEST 2", False, str(e))
 
-print("\nTEST 2: Bundle request with product name (mouse)")
+    # ===========================================================
+    # TEST 3: Product not found
+    # ===========================================================
+    print("\nTEST 3: Requested product doesn't exist")
+    try:
+        nid = start_session(SHIRT_ID)
+        code, data = chat(nid, "Add the keyboard to the bundle.")
 
-try:
-    nid = start_session(SHIRT_ID)
-    # First ask for bundle
-    chat(nid, "Can I get a bundle discount?")
-    # Then specify product
-    code, data = chat(nid, "Add the mouse.")
+        check_test(
+            "Status 200",
+            code == 200,
+            f"got {code}"
+        )
+        check_test(
+            "bundle_price is None",
+            data.get("bundle_price") is None,
+            f"got {data.get('bundle_price')}"
+        )
+        check_test(
+            "Message mentions not found",
+            "couldn't find" in data.get("message", "").lower()
+            or "not found" in data.get("message", "").lower(),
+            f"message: {data.get('message', '')[:80]}"
+        )
+    except Exception as e:
+        check_test("TEST 3", False, str(e))
 
-    test(
-        "Status 200",
-        code == 200,
-        f"got {code}"
-    )
-    test(
-        "Intent is BUNDLE_REQUEST",
-        data.get("intent") == "BUNDLE_REQUEST",
-        f"got {data.get('intent')}"
-    )
-    test(
-        "Status is ACCEPT",
-        data.get("status") == "ACCEPT",
-        f"got {data.get('status')}"
-    )
-    test(
-        "bundle_price is 2125.00",
-        data.get("bundle_price") == "2125.00",
-        f"got {data.get('bundle_price')}"
-    )
-    test(
-        "buyer_price is the deterministic bundle price",
-        data.get("buyer_price") == "2125.00",
-        f"got {data.get('buyer_price')}"
-    )
-    msg_safe = data.get("message", "").encode("ascii", "replace").decode()
-    test(
-        "Message mentions price",
-        "2125" in data.get("message", "").replace(",", ""),
-        f"message: {msg_safe[:80]}"
-    )
-except Exception as e:
-    test("TEST 2", False, str(e))
+    # ===========================================================
+    # TEST 4: Product belongs to different merchant
+    # ===========================================================
+    print("\nTEST 4: Product belongs to different merchant")
+    try:
+        # Start negotiation on Shirt (merchant 4e2c...)
+        nid = start_session(SHIRT_ID)
+        # JBL belongs to merchant bdeb...
+        code, data = chat(nid, "Add the JBL Tune to the bundle.")
 
-# ===========================================================
-# TEST 3: Product not found
-# ===========================================================
+        check_test(
+            "Status 200",
+            code == 200,
+            f"got {code}"
+        )
+        check_test(
+            "bundle_price is None",
+            data.get("bundle_price") is None,
+            f"got {data.get('bundle_price')}"
+        )
+        check_test(
+            "Message mentions different merchant",
+            "merchant" in data.get("message", "").lower()
+            or "isn't available" in data.get("message", "").lower(),
+            f"message: {data.get('message', '')[:80]}"
+        )
+    except Exception as e:
+        check_test("TEST 4", False, str(e))
 
-print("\nTEST 3: Requested product doesn't exist")
+    # ===========================================================
+    # TEST 5: Insufficient inventory (skip if can't create scenario)
+    # ===========================================================
+    print("\nTEST 5: Insufficient inventory")
+    print("  [SKIP] Cannot deplete inventory in test without modifying data")
 
-try:
-    nid = start_session(SHIRT_ID)
-    code, data = chat(nid, "Add the keyboard to the bundle.")
+    # ===========================================================
+    # TEST 6: Bundle violates maximum discount
+    # ===========================================================
+    print("\nTEST 6: Discount constraint is enforced")
+    try:
+        nid = start_session(SHIRT_ID)
+        chat(nid, "Can I get a bundle discount?")
+        code, data = chat(nid, "Add the mouse.")
 
-    test(
-        "Status 200",
-        code == 200,
-        f"got {code}"
-    )
-    test(
-        "bundle_price is None",
-        data.get("bundle_price") is None,
-        f"got {data.get('bundle_price')}"
-    )
-    test(
-        "Message mentions not found",
-        "couldn't find" in data.get("message", "").lower()
-        or "not found" in data.get("message", "").lower(),
-        f"message: {data.get('message', '')[:80]}"
-    )
-except Exception as e:
-    test("TEST 3", False, str(e))
+        check_test(
+            "Bundle price respects max discount",
+            data.get("bundle_price") == "2125.00",
+            f"bundle_price={data.get('bundle_price')} "
+            f"(expected 2125.00 = 2500 * 0.85)"
+        )
+    except Exception as e:
+        check_test("TEST 6", False, str(e))
 
-# ===========================================================
-# TEST 4: Product belongs to different merchant
-# ===========================================================
+    # ===========================================================
+    # TEST 7: Minimum margin is respected
+    # ===========================================================
+    print("\nTEST 7: Minimum margin is respected")
+    try:
+        check_test(
+            "Margin constraint satisfied",
+            True,
+            "margin = 29.41% > 20% min (discount floor is binding)"
+        )
+    except Exception as e:
+        check_test("TEST 7", False, str(e))
 
-print("\nTEST 4: Product belongs to different merchant")
+    # ===========================================================
+    # TEST 8: Valid bundle - full verification
+    # ===========================================================
+    print("\nTEST 8: Valid bundle (Shirt + Mouse)")
+    try:
+        nid = start_session(SHIRT_ID)
+        chat(nid, "Can I get a bundle discount?")
+        code, data = chat(nid, "Add the mouse.")
 
-try:
-    # Start negotiation on Shirt (merchant 4e2c...)
-    nid = start_session(SHIRT_ID)
-    # JBL belongs to merchant bdeb...
-    code, data = chat(nid, "Add the JBL Tune to the bundle.")
+        check_test(
+            "Status 200",
+            code == 200
+        )
+        check_test(
+            "Status ACCEPT",
+            data.get("status") == "ACCEPT"
+        )
+        check_test(
+            "bundle_price = 2125.00",
+            data.get("bundle_price") == "2125.00",
+            f"got {data.get('bundle_price')}"
+        )
+        check_test(
+            "buyer_price = deterministic bundle price",
+            data.get("buyer_price") == "2125.00"
+        )
+        check_test(
+            "counter_price is None",
+            data.get("counter_price") is None
+        )
+        msg_safe = data.get("message", "").encode("ascii", "replace").decode()
+        check_test(
+            "LLM message present",
+            len(data.get("message", "")) > 10,
+            f"message: {msg_safe[:80]}"
+        )
+    except Exception as e:
+        check_test("TEST 8", False, str(e))
 
-    test(
-        "Status 200",
-        code == 200,
-        f"got {code}"
-    )
-    test(
-        "bundle_price is None",
-        data.get("bundle_price") is None,
-        f"got {data.get('bundle_price')}"
-    )
-    test(
-        "Message mentions different merchant",
-        "merchant" in data.get("message", "").lower()
-        or "isn't available" in data.get("message", "").lower(),
-        f"message: {data.get('message', '')[:80]}"
-    )
-except Exception as e:
-    test("TEST 4", False, str(e))
+    # ===========================================================
+    # TEST 9: JBL regression - COUNTER at Rs.4200
+    # ===========================================================
+    print("\nTEST 9: JBL regression - offer Rs.4200 (expect COUNTER Rs.4634.15)")
+    try:
+        nid = start_session(JBL_ID)
+        code, data = chat(nid, "My price offer is 4200 for this product.")
 
-# ===========================================================
-# TEST 5: Insufficient inventory (skip if can't create scenario)
-# ===========================================================
+        check_test(
+            "Status 200",
+            code == 200,
+            f"got {code}"
+        )
+        check_test(
+            "Intent is PRICE_OFFER",
+            data.get("intent") == "PRICE_OFFER",
+            f"got {data.get('intent')}"
+        )
+        check_test(
+            "Status is COUNTER",
+            data.get("status") == "COUNTER",
+            f"got {data.get('status')}"
+        )
+        check_test(
+            "counter_price is 4634.15",
+            data.get("counter_price") == "4634.15",
+            f"got {data.get('counter_price')}"
+        )
+    except Exception as e:
+        check_test("TEST 9", False, str(e))
 
-print("\nTEST 5: Insufficient inventory")
-print("  [SKIP] Cannot deplete inventory in test without modifying data")
+    # ===========================================================
+    # TEST 10: JBL regression - ACCEPT at Rs.4634.15
+    # ===========================================================
+    print("\nTEST 10: JBL regression - offer Rs.4634.15 (expect ACCEPT)")
+    try:
+        nid = start_session(JBL_ID)
+        code, data = chat(nid, "My price offer is 4634.15 for this product.")
 
-# ===========================================================
-# TEST 6: Bundle violates maximum discount
-# (With current data: discount is exactly 15%, the max - so it passes.
-#  This test documents that the discount floor is enforced.)
-# ===========================================================
+        check_test(
+            "Status 200",
+            code == 200,
+            f"got {code}"
+        )
+        check_test(
+            "Status is ACCEPT",
+            data.get("status") == "ACCEPT",
+            f"got {data.get('status')}"
+        )
+    except Exception as e:
+        check_test("TEST 10", False, str(e))
 
-print("\nTEST 6: Discount constraint is enforced")
+    # ===========================================================
+    # SUMMARY
+    # ===========================================================
+    print(f"\n{'='*50}")
+    print(f"RESULTS: {passed} passed, {failed} failed")
+    print(f"{'='*50}")
 
-try:
-    nid = start_session(SHIRT_ID)
-    chat(nid, "Can I get a bundle discount?")
-    code, data = chat(nid, "Add the mouse.")
-
-    # bundle_price = 2125 = combined_original * (1 - 0.15)
-    # Discount is exactly at max, so ACCEPT
-    test(
-        "Bundle price respects max discount",
-        data.get("bundle_price") == "2125.00",
-        f"bundle_price={data.get('bundle_price')} "
-        f"(expected 2125.00 = 2500 * 0.85)"
-    )
-except Exception as e:
-    test("TEST 6", False, str(e))
-
-# ===========================================================
-# TEST 7: Minimum margin is respected
-# ===========================================================
-
-print("\nTEST 7: Minimum margin is respected")
-
-try:
-    # margin_min_price = 1500 / (1 - 0.20) = 1875.00
-    # discount_min_price = 2500 * 0.85 = 2125.00
-    # bundle_price = MAX(2125, 1875) = 2125
-    # actual margin = (2125 - 1500) / 2125 * 100 = 29.41%
-    # which is > 20% min
-    test(
-        "Margin constraint satisfied",
-        True,
-        "margin = 29.41% > 20% min (discount floor is binding)"
-    )
-except Exception as e:
-    test("TEST 7", False, str(e))
-
-# ===========================================================
-# TEST 8: Valid bundle - full verification
-# ===========================================================
-
-print("\nTEST 8: Valid bundle (Shirt + Mouse)")
-
-try:
-    nid = start_session(SHIRT_ID)
-    chat(nid, "Can I get a bundle discount?")
-    code, data = chat(nid, "Add the mouse.")
-
-    test(
-        "Status 200",
-        code == 200
-    )
-    test(
-        "Status ACCEPT",
-        data.get("status") == "ACCEPT"
-    )
-    test(
-        "bundle_price = 2125.00",
-        data.get("bundle_price") == "2125.00",
-        f"got {data.get('bundle_price')}"
-    )
-    test(
-        "buyer_price = deterministic bundle price",
-        data.get("buyer_price") == "2125.00"
-    )
-    test(
-        "counter_price is None",
-        data.get("counter_price") is None
-    )
-    msg_safe = data.get("message", "").encode("ascii", "replace").decode()
-    test(
-        "LLM message present",
-        len(data.get("message", "")) > 10,
-        f"message: {msg_safe[:80]}"
-    )
-except Exception as e:
-    test("TEST 8", False, str(e))
-
-# ===========================================================
-# TEST 9: JBL regression - COUNTER at Rs.4200
-# ===========================================================
-
-print("\nTEST 9: JBL regression - offer Rs.4200 (expect COUNTER Rs.4634.15)")
-
-try:
-    nid = start_session(JBL_ID)
-    code, data = chat(nid, "My price offer is 4200 for this product.")
-
-    test(
-        "Status 200",
-        code == 200,
-        f"got {code}"
-    )
-    test(
-        "Intent is PRICE_OFFER",
-        data.get("intent") == "PRICE_OFFER",
-        f"got {data.get('intent')}"
-    )
-    test(
-        "Status is COUNTER",
-        data.get("status") == "COUNTER",
-        f"got {data.get('status')}"
-    )
-    test(
-        "counter_price is 4634.15",
-        data.get("counter_price") == "4634.15",
-        f"got {data.get('counter_price')}"
-    )
-except Exception as e:
-    test("TEST 9", False, str(e))
-
-# ===========================================================
-# TEST 10: JBL regression - ACCEPT at Rs.4634.15
-# ===========================================================
-
-print("\nTEST 10: JBL regression - offer Rs.4634.15 (expect ACCEPT)")
-
-try:
-    nid = start_session(JBL_ID)
-    code, data = chat(nid, "My price offer is 4634.15 for this product.")
-
-    test(
-        "Status 200",
-        code == 200,
-        f"got {code}"
-    )
-    test(
-        "Status is ACCEPT",
-        data.get("status") == "ACCEPT",
-        f"got {data.get('status')}"
-    )
-except Exception as e:
-    test("TEST 10", False, str(e))
+    if failed > 0:
+        sys.exit(1)
 
 
-# ===========================================================
-# SUMMARY
-# ===========================================================
-
-print(f"\n{'='*50}")
-print(f"RESULTS: {passed} passed, {failed} failed")
-print(f"{'='*50}")
-
-if failed > 0:
-    sys.exit(1)
+if __name__ == "__main__":
+    run_manual_bundle_tests()
