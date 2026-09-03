@@ -75,7 +75,7 @@ Haggle combines:
 - 📊 Merchant analytics
 - 🧠 AI-powered growth recommendations
 - 🎯 Personalized customer intelligence
-- 🔐 Multi-tenant authentication and authorization
+- 🔐 Authentication and authorization
 
 ---
 
@@ -83,36 +83,36 @@ Haggle combines:
 
 The core feature of Haggle is **agentic commerce negotiation**.
 
-Instead of a customer simply asking a chatbot for a discount, Haggle models the interaction as communication between two sides:
+Instead of a customer simply asking a chatbot for a discount, Haggle models the interaction as communication between two AI agents representing the two sides of a commerce transaction.
 
 ```text
-Customer
-   │
-   ▼
-Buyer Agent
-   │
-   │ Negotiation Request
-   ▼
-Merchant Agent
-   │
-   │ Evaluate Merchant Constraints
-   ▼
+Customer / User
+       │
+       ▼
+  Buyer Agent
+       │
+       │ Negotiation Request
+       ▼
+ Merchant Agent
+       │
+       │ Evaluate Merchant Constraints
+       ▼
 Deterministic Commerce Engine
-   │
-   ├── Price
-   ├── Quantity
-   ├── Inventory
-   ├── Margin
-   └── Merchant Policy
-   │
-   ▼
+       │
+       ├── Price
+       ├── Quantity
+       ├── Inventory
+       ├── Margin
+       └── Merchant Policy
+       │
+       ▼
 Accept / Counter / Reject
-   │
-   ▼
-Buyer Agent
-   │
-   ▼
-Customer
+       │
+       ▼
+  Buyer Agent
+       │
+       ▼
+Customer / User
 ```
 
 For example, a customer can say:
@@ -166,6 +166,10 @@ LLM / AI
       ↓
 Intent + Entities
       ↓
+Buyer Agent
+      ↓
+Merchant Agent
+      ↓
 Deterministic Commerce Engine
       ↓
 Pricing / Margin / Inventory Rules
@@ -182,6 +186,7 @@ Instead:
 - Intent understanding
 - Entity extraction
 - Natural-language interaction
+- Agent communication
 - Explanation generation
 - Recommendation explanations
 - Conversational responses
@@ -201,6 +206,12 @@ Instead:
 - Merchant action execution
 
 This creates a controlled boundary between generative AI and authoritative commerce logic.
+
+### Key principle
+
+> **The AI understands and communicates. The backend decides and executes.**
+
+This separation makes the system more reliable for commerce operations where incorrect prices, inventory values, payment amounts, or order states can have direct business consequences.
 
 ---
 
@@ -313,11 +324,14 @@ No external vector database is required for this resolution layer.
 
 # 👤 6. Customer Experience
 
-Customers can:
+The `USER` represents the customer/buyer side of Haggle.
+
+Users can:
 
 - Browse products
 - View product details
 - Search/select products
+- Interact with the Buyer Agent
 - Negotiate prices
 - Negotiate quantities
 - Accept counter-offers
@@ -344,7 +358,6 @@ Haggle follows a hybrid access model.
 - Orders
 - Personal savings
 - Customer-specific features
-- Merchant functionality
 
 This keeps the storefront accessible while protecting personalized and transactional functionality.
 
@@ -352,14 +365,89 @@ This keeps the storefront accessible while protecting personalized and transacti
 
 # 🔐 7. Authentication & Authorization
 
-Haggle implements JWT-based authentication and role-based authorization.
-
-Supported roles:
+Haggle uses JWT-based authentication with **two user types**:
 
 ```text
-CUSTOMER
-MERCHANT_USER
-COMMERCE_ADMIN
+USER
+ADMIN
+```
+
+These are authentication roles.
+
+The **Buyer Agent** and **Merchant Agent** are AI agents operating within the commerce workflow. They are not separate application user accounts.
+
+```text
+                    HAGGLE USERS
+                        │
+             ┌──────────┴──────────┐
+             │                     │
+          ADMIN                  USER
+             │                     │
+     Merchant/Admin          Customer/Buyer
+     capabilities             capabilities
+```
+
+---
+
+## 👤 USER
+
+The `USER` account represents the customer/buyer.
+
+A user can:
+
+- Browse products
+- View product details
+- Interact with the Buyer Agent
+- Negotiate product prices
+- Negotiate quantities
+- Accept counter-offers
+- Add products to cart
+- Checkout
+- Make payments
+- View personal savings
+- Receive personalized recommendations
+- View orders
+
+---
+
+## 🛡️ ADMIN
+
+The `ADMIN` account represents the platform/merchant administration side.
+
+An admin can:
+
+- Manage merchant-side functionality
+- View commerce analytics
+- Monitor negotiations
+- View inventory analytics
+- Review AI-generated growth recommendations
+- Review bundle opportunities
+- Approve merchant actions
+- Manage products
+- Manage business operations according to authorization rules
+
+---
+
+## Authentication Flow
+
+```text
+User
+ │
+ ▼
+Login / Register
+ │
+ ▼
+FastAPI Authentication API
+ │
+ ▼
+JWT Token
+ │
+ ▼
+Authenticated Session
+ │
+ ├──────────────► USER
+ │
+ └──────────────► ADMIN
 ```
 
 Authentication endpoints include:
@@ -368,21 +456,45 @@ Authentication endpoints include:
 POST /api/v1/auth/register
 POST /api/v1/auth/login
 GET  /api/v1/auth/me
-POST /api/v1/auth/users
 ```
 
-Public registration always creates a customer account.
+Registration creates a normal `USER` account.
 
-Users cannot self-register as:
+Privileged `ADMIN` access is controlled by the backend and cannot be obtained simply by selecting an admin role during public registration.
+
+---
+
+## Authorization
+
+Authorization is enforced on the backend.
+
+The frontend may hide or redirect users from pages they should not access, but frontend restrictions are not considered a security boundary.
+
+The backend verifies the authenticated user's role and ownership before allowing protected operations.
 
 ```text
-COMMERCE_ADMIN
-MERCHANT_USER
+USER
+ │
+ ├── Browse
+ ├── Negotiate
+ ├── Cart
+ ├── Checkout
+ ├── Orders
+ ├── Savings
+ └── Recommendations
+
+ADMIN
+ │
+ ├── Merchant Dashboard
+ ├── Analytics
+ ├── Inventory
+ ├── Negotiation Analytics
+ ├── Growth Actions
+ ├── Bundle Opportunities
+ └── Administrative Operations
 ```
 
-Privileged accounts are provisioned through controlled administrative mechanisms.
-
-The frontend uses authentication state for user experience, but backend authorization remains the final security boundary.
+This keeps the authentication model simple while still providing role-based access to the appropriate functionality.
 
 ---
 
@@ -411,23 +523,23 @@ The backend enforces isolation based on:
 For example:
 
 ```text
-Customer A
-    │
-    └── tries to access Customer B's order
-                         │
-                         ▼
-                       DENIED
+User A
+  │
+  └── tries to access User B's order
+                       │
+                       ▼
+                     DENIED
 ```
 
 Similarly:
 
 ```text
-Merchant A
-    │
-    └── tries to modify Merchant B's resource
-                         │
-                         ▼
-                       DENIED
+Admin / Merchant Context A
+       │
+       └── tries to modify Merchant B's resource
+                              │
+                              ▼
+                            DENIED
 ```
 
 unless the authenticated user's authorized commerce relationship permits the operation.
@@ -453,6 +565,10 @@ Checkout
 ### Negotiated product flow
 
 ```text
+Buyer Agent
+     ↓
+Merchant Agent
+     ↓
 Negotiation
      ↓
 Accepted Offer
@@ -542,8 +658,8 @@ Example:
 ```text
 Stock = 1
 
-Customer A ──► Checkout ──► SUCCESS
-Customer B ──► Checkout ──► CONFLICT
+User A ──► Checkout ──► SUCCESS
+User B ──► Checkout ──► CONFLICT
 ```
 
 Only one transaction can successfully reserve the final unit.
@@ -583,7 +699,7 @@ Haggle supports a commerce structure where one commerce can manage multiple merc
         Merchant A  Merchant B  Merchant C
 ```
 
-A commerce owner can manage multiple merchants.
+An admin can manage merchant-side functionality according to authorization rules.
 
 Cross-merchant bundles are supported when participating merchants belong to the same commerce.
 
@@ -621,7 +737,7 @@ The final allocation absorbs rounding residuals deterministically so the merchan
 
 # 📊 15. Merchant Analytics
 
-Haggle provides merchants with detailed business analytics.
+Haggle provides the administrative side with detailed business analytics.
 
 ### Sales Analytics
 
@@ -711,10 +827,10 @@ Recommendation
 AI Explanation
         │
         ▼
-Merchant Review
+Admin / Merchant Review
         │
         ▼
-Merchant Approval
+Admin / Merchant Approval
         │
         ▼
 Deterministic Execution
@@ -727,9 +843,9 @@ Instead:
 ```text
 AI recommends
       ↓
-Merchant reviews
+Admin reviews
       ↓
-Merchant approves
+Admin approves
       ↓
 Backend executes
 ```
@@ -744,7 +860,7 @@ Haggle is designed to avoid unnecessary LLM usage.
 
 The system uses several optimization strategies.
 
-### Deterministic Early Exits
+## Deterministic Early Exits
 
 If there is no meaningful information requiring AI interpretation:
 
@@ -758,11 +874,11 @@ Return deterministic explanation
 
 This prevents unnecessary API calls.
 
-### Output Token Limits
+## Output Token Limits
 
 AI explanation requests use conservative output-token limits to prevent unnecessarily long responses.
 
-### Response Caching
+## Response Caching
 
 Repeated identical insight requests can use a TTL-based cache.
 
@@ -841,7 +957,75 @@ Savings are derived from authoritative commerce data rather than invented by the
 
 ---
 
-# 🤖 21. LLM Architecture
+# 🤖 21. Agent Architecture
+
+Haggle's agentic architecture separates the customer-facing Buyer Agent from the merchant-facing Merchant Agent.
+
+```text
+                 CUSTOMER / USER
+                        │
+                        ▼
+                 ┌─────────────┐
+                 │ BUYER AGENT │
+                 └──────┬──────┘
+                        │
+                        │ Negotiation
+                        │ Request
+                        ▼
+              ┌──────────────────┐
+              │ MERCHANT AGENT   │
+              └────────┬─────────┘
+                       │
+                       ▼
+             ┌──────────────────────┐
+             │ DETERMINISTIC ENGINE │
+             └──────────┬───────────┘
+                        │
+              ┌─────────┼─────────┐
+              ▼         ▼         ▼
+            Price    Inventory   Margin
+              │         │         │
+              └─────────┼─────────┘
+                        │
+                        ▼
+                ACCEPT / COUNTER
+                        │
+                        ▼
+                 ACCEPTED DEAL
+                        │
+                        ▼
+                    CHECKOUT
+                        │
+                        ▼
+                   TRANSACTION
+                        │
+                        ▼
+                COMMERCE DATA
+                        │
+                        ▼
+                 AI OPTIMIZATION
+                        │
+                        ▼
+                     ADMIN
+```
+
+The important distinction is:
+
+```text
+USER / ADMIN
+     ↓
+Application Authentication
+
+BUYER AGENT / MERCHANT AGENT
+     ↓
+AI Commerce Workflow
+```
+
+The agents are part of the application's intelligence layer and are not authentication roles.
+
+---
+
+# 🧠 22. LLM Architecture
 
 Haggle uses LLMs as an intelligence and communication layer rather than as the system of record.
 
@@ -853,6 +1037,14 @@ Haggle uses LLMs as an intelligence and communication layer rather than as the s
        Intent    Explanation  Language
           │          │          │
           └──────────┼──────────┘
+                     ▼
+              Agentic Layer
+                     │
+          ┌──────────┴──────────┐
+          ▼                     ▼
+     Buyer Agent          Merchant Agent
+          │                     │
+          └──────────┬──────────┘
                      ▼
               Deterministic Backend
                      │
@@ -869,7 +1061,7 @@ This architecture provides a safety boundary around generative AI.
 
 ---
 
-# 🏗️ 22. High-Level System Architecture
+# 🏗️ 23. High-Level System Architecture
 
 ```text
                          USER
@@ -890,7 +1082,9 @@ This architecture provides a safety boundary around generative AI.
           │        ▼      ▼      ▼         │
           │     Products Orders Inventory  │
           │                                │
-          │                            Gemini / LLM
+          │                         Buyer Agent
+          │                                │
+          │                         Merchant Agent
           │
           ▼
        PostgreSQL
@@ -898,73 +1092,76 @@ This architecture provides a safety boundary around generative AI.
 
 ---
 
-# 🔄 23. Complete Haggle Commerce Loop
+# 🔄 24. Complete Haggle Commerce Loop
 
 The complete system can be viewed as a continuous commerce feedback loop:
 
 ```text
-                    CUSTOMER
-                       │
-                       ▼
-                  BUYER AGENT
-                       │
-                       │
-                       ▼
-              NEGOTIATION REQUEST
-                       │
-                       ▼
-                MERCHANT AGENT
-                       │
-                       ▼
-           DETERMINISTIC BUSINESS RULES
-                       │
-                  ┌────┼────┐
-                  ▼    ▼    ▼
-                Price Inventory Margin
-                  │    │    │
-                  └────┼────┘
-                       ▼
-                ACCEPT / COUNTER
-                       │
-                       ▼
-                 ACCEPTED DEAL
-                       │
-                       ▼
-                      CART
-                       │
-                       ▼
-                    CHECKOUT
-                       │
-                       ▼
-                    PAYMENT
-                       │
-                       ▼
-                   ORDER DATA
-                       │
-                       ▼
-                MERCHANT ANALYTICS
-                       │
-                       ▼
-               AI OPTIMIZATION ENGINE
-                       │
-                  ┌────┼────┐
-                  ▼    ▼    ▼
-               Bundles Restock Margin
-                Growth  Growth  Growth
-                  │      │      │
-                  └──────┼──────┘
-                         ▼
-                  MERCHANT APPROVAL
-                         │
-                         ▼
-                   BUSINESS ACTION
+                    CUSTOMER / USER
+                           │
+                           ▼
+                     BUYER AGENT
+                           │
+                           │
+                           ▼
+                  NEGOTIATION REQUEST
+                           │
+                           ▼
+                   MERCHANT AGENT
+                           │
+                           ▼
+              DETERMINISTIC BUSINESS RULES
+                           │
+                      ┌────┼────┐
+                      ▼    ▼    ▼
+                    Price Inventory Margin
+                      │    │    │
+                      └────┼────┘
+                           ▼
+                   ACCEPT / COUNTER
+                           │
+                           ▼
+                    ACCEPTED DEAL
+                           │
+                           ▼
+                          CART
+                           │
+                           ▼
+                       CHECKOUT
+                           │
+                           ▼
+                        PAYMENT
+                           │
+                           ▼
+                       ORDER DATA
+                           │
+                           ▼
+                   MERCHANT ANALYTICS
+                           │
+                           ▼
+                  AI OPTIMIZATION ENGINE
+                           │
+                      ┌────┼────┐
+                      ▼    ▼    ▼
+                   Bundles Restock Margin
+                    Growth  Growth  Growth
+                      │      │      │
+                      └──────┼──────┘
+                             ▼
+                       ADMIN REVIEW
+                             │
+                             ▼
+                       ADMIN APPROVAL
+                             │
+                             ▼
+                     BUSINESS ACTION
 ```
 
 This is the central architecture behind Haggle.
 
 ---
 
-# 📁 24. Project Structure
+# 📁 25. Project Structure
 
 ```text
 haggle/
@@ -1028,7 +1225,7 @@ haggle/
 
 ---
 
-# 🔌 25. API Overview
+# 🔌 26. API Overview
 
 ## Authentication
 
@@ -1036,7 +1233,6 @@ haggle/
 POST /api/v1/auth/register
 POST /api/v1/auth/login
 GET  /api/v1/auth/me
-POST /api/v1/auth/users
 ```
 
 ## Products
@@ -1101,7 +1297,7 @@ GET /api/v1/commerce/{commerce_id}/growth-actions
 
 ---
 
-# 🗄️ 26. PostgreSQL & Database Architecture
+# 🗄️ 27. PostgreSQL & Database Architecture
 
 Haggle uses PostgreSQL as its production database.
 
@@ -1137,7 +1333,7 @@ Production schema operations are exclusively handled through Alembic migrations.
 
 ---
 
-# 🔄 27. Database Migration
+# 🔄 28. Database Migration
 
 Production migration flow:
 
@@ -1157,7 +1353,7 @@ This prevents application startup from silently changing the production database
 
 ---
 
-# 🐳 28. Docker & Production Deployment
+# 🐳 29. Docker & Production Deployment
 
 Haggle's backend is containerized for production.
 
@@ -1194,7 +1390,7 @@ GitHub
 
 ---
 
-# 🌐 29. Production Cloud Architecture
+# 🌐 30. Production Cloud Architecture
 
 Haggle is prepared for deployment using:
 
@@ -1228,7 +1424,7 @@ Render Backend
 
 ---
 
-# 🔑 30. Environment Variables
+# 🔑 31. Environment Variables
 
 ## Backend Only
 
@@ -1264,7 +1460,7 @@ GEMINI_API_KEY
 
 ---
 
-# 🔐 31. Production Security
+# 🔐 32. Production Security
 
 Haggle follows a defense-in-depth security model:
 
@@ -1317,7 +1513,7 @@ Production security includes:
 
 ---
 
-# 🛡️ 32. Production Seed Protection
+# 🛡️ 33. Production Seed Protection
 
 Demo/test data must never be inserted into production.
 
@@ -1344,7 +1540,7 @@ This protects production databases from accidental test data injection.
 
 ---
 
-# ⚡ 33. Health & Readiness
+# ⚡ 34. Health & Readiness
 
 Haggle exposes health endpoints for deployment infrastructure and operational checks.
 
@@ -1377,7 +1573,7 @@ The smoke test does not:
 
 ---
 
-# 🧪 34. Testing
+# 🧪 35. Testing
 
 Haggle has an extensive automated backend test suite covering:
 
@@ -1424,7 +1620,7 @@ Secret scanning:
 
 ---
 
-# 🧪 35. Local Development
+# 🧪 36. Local Development
 
 ## Backend
 
@@ -1477,7 +1673,7 @@ http://localhost:5173
 
 ---
 
-# 🐘 36. Local PostgreSQL
+# 🐘 37. Local PostgreSQL
 
 PostgreSQL can be run locally using Docker.
 
@@ -1502,7 +1698,7 @@ alembic upgrade head
 
 ---
 
-# 📈 37. Project Evolution
+# 📈 38. Project Evolution
 
 Haggle was developed through multiple engineering phases.
 
@@ -1579,7 +1775,7 @@ Implemented:
 - Growth action model
 - AI explanations
 - Deterministic recommendations
-- Merchant approval
+- Admin approval
 - Action execution
 - Action lifecycle management
 
@@ -1640,53 +1836,61 @@ Implemented:
 
 ---
 
-# 🎯 38. Key Design Principles
+# 🎯 39. Key Design Principles
 
 ## 1. AI Assists, Backend Decides
 
-AI handles language and explanations.
+AI handles language, communication, agent interaction, and explanations.
 
 The backend determines authoritative business outcomes.
 
-## 2. Database Is the Source of Truth
+## 2. Buyer Agent and Merchant Agent
+
+The Buyer Agent represents the customer's intent.
+
+The Merchant Agent represents the merchant-side negotiation context.
+
+Neither agent is an authentication role.
+
+## 3. Database Is the Source of Truth
 
 Orders, inventory, prices, ownership, and transaction state are derived from authoritative backend/database state.
 
-## 3. Human-in-the-Loop Merchant Actions
+## 4. Human-in-the-Loop Merchant Actions
 
-AI recommendations require merchant approval before execution.
+AI recommendations require admin/merchant-side approval before execution.
 
-## 4. Backend Security Is Authoritative
+## 5. Backend Security Is Authoritative
 
 Frontend restrictions are UX mechanisms, not security boundaries.
 
-## 5. Tenant Isolation
+## 6. Tenant Isolation
 
 Customer, merchant, and commerce data are isolated according to ownership and role.
 
-## 6. Idempotency
+## 7. Idempotency
 
 Important transaction operations are designed to avoid duplicate effects.
 
-## 7. Concurrency Safety
+## 8. Concurrency Safety
 
 Inventory-sensitive operations use database transactions and row-level locking.
 
-## 8. AI Efficiency
+## 9. AI Efficiency
 
 LLM calls are avoided when deterministic responses are sufficient.
 
-## 9. Production Schema Discipline
+## 10. Production Schema Discipline
 
 Production schema changes are handled exclusively through Alembic.
 
-## 10. Financial Integrity
+## 11. Financial Integrity
 
 The client cannot dictate authoritative prices, discounts, order totals, inventory state, or payment amounts.
 
 ---
 
-# 🏆 39. What Makes Haggle Different?
+# 🏆 40. What Makes Haggle Different?
 
 Traditional e-commerce:
 
@@ -1717,7 +1921,7 @@ Commerce Intelligence
        ↓
   AI Optimization
        ↓
-Merchant Decision
+ Admin Decision
 ```
 
 Haggle turns commerce into a **continuous intelligent feedback loop**.
@@ -1730,7 +1934,7 @@ Haggle turns commerce into a **continuous intelligent feedback loop**.
 - Personalized recommendations
 - Bundle savings
 
-### Merchants get
+### Admin / Merchant Side gets
 
 - Negotiation analytics
 - Inventory intelligence
@@ -1741,13 +1945,13 @@ Haggle turns commerce into a **continuous intelligent feedback loop**.
 
 ---
 
-# 🔄 40. The Haggle Intelligence Loop
+# 🔄 41. The Haggle Intelligence Loop
 
 The complete vision can be summarized as:
 
 ```text
                      ┌──────────────────┐
-                     │     CUSTOMER     │
+                     │  CUSTOMER / USER │
                      └────────┬─────────┘
                               │
                               ▼
@@ -1787,7 +1991,10 @@ The complete vision can be summarized as:
                     │         │         │
                     └─────────┼─────────┘
                               ▼
-                     MERCHANT APPROVAL
+                        ADMIN REVIEW
+                              │
+                              ▼
+                       ADMIN APPROVAL
                               │
                               ▼
                        BUSINESS ACTION
@@ -1800,7 +2007,7 @@ This creates a feedback loop where commerce activity can continuously improve th
 
 ---
 
-# 🗺️ 41. Future Roadmap
+# 🗺️ 42. Future Roadmap
 
 Potential future improvements include:
 
@@ -1846,6 +2053,8 @@ Potential future improvements include:
 
 - Google Gemini
 - LLM abstraction layer
+- Buyer Agent
+- Merchant Agent
 - Deterministic commerce engines
 
 ## Payments
@@ -1857,6 +2066,7 @@ Potential future improvements include:
 - JWT
 - PBKDF2-SHA256 password hashing
 - Role-based authorization
+- USER / ADMIN access model
 
 ## Infrastructure
 
@@ -1912,11 +2122,11 @@ Production Seeding    Disabled
 A typical Haggle demonstration follows this sequence:
 
 ```text
-1. Browse Products
+1. User Browses Products
        ↓
-2. Select Product
+2. User Selects Product
        ↓
-3. Start Haggle
+3. User Starts Haggle
        ↓
 4. Buyer Agent Understands Intent
        ↓
@@ -1938,9 +2148,11 @@ A typical Haggle demonstration follows this sequence:
        ↓
 13. AI Growth Recommendation
        ↓
-14. Merchant Approval
+14. Admin Review
        ↓
-15. Optimization Action
+15. Admin Approval
+       ↓
+16. Optimization Action
 ```
 
 ---
