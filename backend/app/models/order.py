@@ -97,3 +97,6 @@ class Order(Base):
         cascade="all, delete-orphan",
         lazy="joined"
     )
+
+    merchant = relationship("Merchant")
+    product = relationship("Product")

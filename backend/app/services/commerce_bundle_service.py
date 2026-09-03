@@ -298,7 +298,12 @@ def checkout_bundle(
                 detail=f"Product {prod.name if prod else item.product_id} in bundle is no longer active."
             )
 
-        inv = db.query(Inventory).filter(Inventory.product_id == prod.id).first()
+        inv = (
+            db.query(Inventory)
+            .filter(Inventory.product_id == prod.id)
+            .with_for_update()
+            .first()
+        )
         if not inv:
             raise HTTPException(
                 status_code=409,

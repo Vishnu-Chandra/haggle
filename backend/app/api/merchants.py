@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.auth_deps import require_merchant_access
 from app.db.database import get_db
 from app.models.merchant import Merchant
 from app.schemas.merchant import MerchantCreate, MerchantResponse
@@ -102,7 +103,8 @@ def list_merchants(
 )
 def get_merchant(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Get a merchant by ID.
@@ -177,7 +179,8 @@ def create_merchant(
 )
 def get_merchant_overview_endpoint(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns deterministic financial, order, and negotiation metrics for the merchant.
@@ -207,7 +210,8 @@ def get_merchant_overview_endpoint(
 )
 def get_product_performance_endpoint(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns performance metrics for each product owned by the merchant, sorted by revenue descending.
@@ -238,7 +242,8 @@ def get_product_performance_endpoint(
 def get_recent_orders_endpoint(
     merchant_id: str,
     limit: int = 20,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns recent merchant orders sorted newest first, without exposing secrets.
@@ -268,7 +273,8 @@ def get_recent_orders_endpoint(
 )
 def get_negotiation_analytics_endpoint(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns deep-dive negotiation funnel, realized Haggle revenue/profit, discount analytics,
@@ -299,7 +305,8 @@ def get_negotiation_analytics_endpoint(
 def get_inventory_analytics_endpoint(
     merchant_id: str,
     days: int = 30,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns complete inventory intelligence including sales velocity, stock cover days/weeks,
@@ -325,7 +332,8 @@ def get_inventory_analytics_endpoint(
 )
 def get_low_stock_endpoint(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns only low stock, critical, and out-of-stock products for the merchant.
@@ -350,7 +358,8 @@ def get_low_stock_endpoint(
 )
 def get_restock_priority_endpoint(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns products requiring urgent restock (HIGH and MEDIUM priority).
@@ -380,7 +389,8 @@ def get_restock_priority_endpoint(
 def get_bundle_opportunities_endpoint(
     merchant_id: str,
     min_co_purchases: int = 3,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns detected bundle opportunities based on frequent co-purchases,
@@ -412,7 +422,8 @@ def get_bundle_opportunities_endpoint(
 )
 def get_merchant_insights_endpoint(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns structured AI business explanations and growth recommendations
@@ -443,7 +454,8 @@ def get_merchant_insights_endpoint(
 def create_bundle_endpoint(
     merchant_id: str,
     request: BundleCreateRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Creates an authoritative merchant bundle with deterministic policy pricing.
@@ -462,7 +474,8 @@ def create_bundle_endpoint(
 )
 def list_bundles_endpoint(
     merchant_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns all active and inactive bundles belonging to the merchant.
@@ -481,7 +494,8 @@ def update_bundle_endpoint(
     merchant_id: str,
     bundle_id: str,
     request: BundleUpdateRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Activates, deactivates, or updates a merchant bundle.
@@ -502,7 +516,8 @@ def update_bundle_endpoint(
 def get_merchant_actions_endpoint(
     merchant_id: str,
     limit: int = 20,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns recent merchant actions derived from AuditEvents.
@@ -526,7 +541,8 @@ def get_growth_actions_endpoint(
     status: str = None,
     priority: str = None,
     type: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Generates and returns deterministic Growth Actions for the merchant
@@ -576,7 +592,8 @@ def get_growth_actions_endpoint(
 def get_single_growth_action_endpoint(
     merchant_id: str,
     action_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Returns complete details of a single Growth Action.
@@ -599,7 +616,8 @@ def update_growth_action_status_endpoint(
     merchant_id: str,
     action_id: str,
     request: GrowthActionStatusUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Updates growth action status (e.g. REVIEWED, ACCEPTED, DISMISSED).
@@ -619,7 +637,8 @@ def execute_growth_action_endpoint(
     merchant_id: str,
     action_id: str,
     request: GrowthActionExecuteRequest = GrowthActionExecuteRequest(confirm=True),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_merchant_access)
 ):
     """
     Authoritatively executes the recommended growth action on backend state.

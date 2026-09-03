@@ -108,8 +108,10 @@ def checkout_setup():
         db.query(BundleItem).delete(synchronize_session=False)
         db.query(Bundle).delete(synchronize_session=False)
         db.query(AuditEvent).delete(synchronize_session=False)
-        db.query(Inventory).filter(Inventory.product_id.in_([p1.id, p2.id, p3.id])).delete(synchronize_session=False)
-        db.query(Product).filter(Product.id.in_([p1.id, p2.id, p3.id])).delete(synchronize_session=False)
+        prod_ids = [r[0] for r in db.query(Product.id).filter(Product.merchant_id.in_([m1_id, m2_id, m3_cross_id])).all()]
+        if prod_ids:
+            db.query(Inventory).filter(Inventory.product_id.in_(prod_ids)).delete(synchronize_session=False)
+        db.query(Product).filter(Product.merchant_id.in_([m1_id, m2_id, m3_cross_id])).delete(synchronize_session=False)
         db.query(Merchant).filter(Merchant.id.in_([m1_id, m2_id, m3_cross_id])).delete(synchronize_session=False)
         db.query(Commerce).filter(Commerce.id.in_([c1_id, c2_id])).delete(synchronize_session=False)
         db.commit()

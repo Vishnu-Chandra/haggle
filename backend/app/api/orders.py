@@ -7,7 +7,7 @@ from fastapi import (
 )
 
 from sqlalchemy.orm import Session
-
+from app.core.auth_deps import get_current_user, require_order_access
 from app.db.database import get_db
 
 from app.models.negotiation import Negotiation
@@ -35,14 +35,9 @@ router = APIRouter(
 )
 def get_order(
     order_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    order: Order = Depends(require_order_access)
 ):
-    order = db.query(Order).filter(Order.id == order_id).first()
-    if not order:
-        raise HTTPException(
-            status_code=404,
-            detail="Order not found"
-        )
     return order
 
 
@@ -52,8 +47,10 @@ def get_order(
 )
 def create_order(
     request: OrderCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
 ):
+    order_customer_id = current_user.id if current_user and current_user.role == "CUSTOMER" else (request.customer_id or None)
     # ============================================================
     # PATH A: NEGOTIATED ORDER (negotiation_id provided)
     # ============================================================
@@ -152,10 +149,11 @@ def create_order(
                 detail="Quantity must be greater than zero"
             )
 
-        # 7. Find inventory
+        # 7. Find inventory with row-level locking for concurrency protection
         inventory = (
             db.query(Inventory)
             .filter(Inventory.product_id == product.id)
+            .with_for_update()
             .first()
         )
 
@@ -207,6 +205,7 @@ def create_order(
             negotiation_id=negotiation.id,
             merchant_id=negotiation.merchant_id,
             product_id=product.id,
+            customer_id=order_customer_id,
             quantity=quantity,
             unit_price=unit_price,
             total_amount=total_amount,
@@ -285,10 +284,11 @@ def create_order(
             detail="Product not found or inactive"
         )
 
-    # 2. Check Inventory
+    # 2. Check and lock Inventory with row-level locking for concurrency protection
     inventory = (
         db.query(Inventory)
         .filter(Inventory.product_id == product.id)
+        .with_for_update()
         .first()
     )
 
@@ -320,6 +320,7 @@ def create_order(
         negotiation_id=None,
         merchant_id=product.merchant_id,
         product_id=product.id,
+        customer_id=order_customer_id,
         quantity=quantity,
         unit_price=unit_price,
         total_amount=total_amount,

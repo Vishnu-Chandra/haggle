@@ -1,0 +1,43 @@
+# ===================================================
+# Docker Ignore File for Haggle Backend
+# ===================================================
+
+# Environment files & secrets
+.env
+.env.*
+*.env
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+sql_app.db
+
+# Tests and testing artifacts
+tests/
+test_*.py
+
+# Git and IDE metadata
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Local logs
+logs/
+*.log

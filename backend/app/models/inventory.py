@@ -1,5 +1,6 @@
 import uuid
 from sqlalchemy import Column, String, Integer, DateTime, ForeignKey
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.db.database import Base
 
@@ -26,4 +27,9 @@ class Inventory(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+    product = relationship(
+        "Product",
+        back_populates="inventory",
     )

@@ -1,6 +1,7 @@
 import uuid
 
 from sqlalchemy import Column, DateTime, ForeignKey, String
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from app.db.database import Base
@@ -32,6 +33,12 @@ class Negotiation(Base):
         nullable=False
     )
 
+    customer_id = Column(
+        String,
+        nullable=True,
+        index=True
+    )
+
     status = Column(
         String,
         nullable=False,
@@ -48,3 +55,6 @@ class Negotiation(Base):
         server_default=func.now(),
         onupdate=func.now()
     )
+
+    merchant = relationship("Merchant")
+    product = relationship("Product")

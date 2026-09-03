@@ -38,6 +38,8 @@ from app.services.commerce_command_center import (
 from app.services.growth_action_engine import generate_merchant_growth_actions
 from app.services.bundle_opportunity_engine import get_bundle_opportunities
 
+from app.core.auth_deps import require_commerce_access
+
 router = APIRouter(
     prefix="/api/v1/commerce",
     tags=["commerce"]
@@ -62,7 +64,8 @@ def list_commerces_endpoint(db: Session = Depends(get_db)):
 @router.get("/{commerce_id}/merchants", response_model=List[MerchantResponse])
 def get_commerce_merchants_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """
     Returns only merchants belonging strictly to this commerce.
@@ -77,7 +80,8 @@ def get_commerce_merchants_endpoint(
 )
 def get_commerce_command_center_overview_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """
     Returns authoritative aggregated overview metrics across all merchants in this commerce.
@@ -91,7 +95,8 @@ def get_commerce_command_center_overview_endpoint(
 )
 def get_commerce_inventory_analytics_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """
     Returns aggregated inventory metrics and per-merchant stock breakdown.
@@ -105,7 +110,8 @@ def get_commerce_inventory_analytics_endpoint(
 )
 def get_commerce_negotiation_analytics_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """
     Returns aggregated negotiation performance metrics across all merchants in this commerce.
@@ -116,7 +122,8 @@ def get_commerce_negotiation_analytics_endpoint(
 @router.get("/{commerce_id}/bundle-opportunities")
 def get_commerce_bundle_opportunities_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """
     Returns detected bundle opportunities (same-merchant and cross-merchant)
@@ -144,7 +151,8 @@ def get_commerce_growth_actions_endpoint(
     status: Optional[str] = Query(None),
     priority: Optional[str] = Query(None),
     type: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """
     Returns aggregated growth actions across all merchants in this commerce,
@@ -184,7 +192,8 @@ def get_commerce_growth_actions_endpoint(
 )
 def get_commerce_merchants_performance_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """
     Returns performance breakdown (revenue, orders, profit, inventory, negotiations)
@@ -196,7 +205,8 @@ def get_commerce_merchants_performance_endpoint(
 @router.get("/{commerce_id}/bundles", response_model=List[CommerceBundleResponse])
 def get_commerce_bundles_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """Returns active and inactive bundles for a commerce."""
     return list_commerce_bundles(db=db, commerce_id=commerce_id)
@@ -206,7 +216,8 @@ def get_commerce_bundles_endpoint(
 def create_commerce_bundle_endpoint(
     commerce_id: str,
     request: CommerceBundleCreateRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """Creates a commerce-level bundle (single or cross-merchant)."""
     return create_commerce_bundle(
@@ -221,7 +232,8 @@ def create_commerce_bundle_endpoint(
 @router.get("/{commerce_id}/analytics/bundles", response_model=CommerceBundleAnalyticsResponse)
 def get_commerce_bundle_analytics_endpoint(
     commerce_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _auth = Depends(require_commerce_access)
 ):
     """Returns platform/commerce owner bundle analytics."""
     return get_commerce_bundle_analytics(db=db, commerce_id=commerce_id)

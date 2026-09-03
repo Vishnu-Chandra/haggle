@@ -352,10 +352,10 @@ def respond_to_negotiation(
             AuditEvent.event_type.in_([
                 "BUNDLE_OFFER_GENERATED",
                 "COUNTER_OFFER_GENERATED",
-                "POLICY_EVALUATION",
-                "BUNDLE_POLICY_EVALUATION"
+                "POLICY_EVALUATION"
             ])
         )
+        .order_by(AuditEvent.created_at.asc(), AuditEvent.id.asc())
         .all()
     )
 
@@ -365,10 +365,10 @@ def respond_to_negotiation(
 
     if latest_bundle_event and latest_bundle_event.payload:
         b_payload = latest_bundle_event.payload
-        expected_bundle_price = Decimal(str(b_payload.get("bundle_price")))
+        expected_bundle_price = Decimal(str(b_payload.get("bundle_price"))).quantize(Decimal("0.01"))
         
         # Check if the buyer's response price matches the bundle offer price
-        if request.buyer_price == expected_bundle_price:
+        if request.buyer_price.quantize(Decimal("0.01")) == expected_bundle_price:
             if latest_pricing_event and latest_pricing_event.id != latest_bundle_event.id:
                 raise HTTPException(
                     status_code=409,

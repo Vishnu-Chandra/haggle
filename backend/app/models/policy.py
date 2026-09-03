@@ -1,5 +1,6 @@
 import uuid
 from sqlalchemy import Column, String, Numeric, Boolean, DateTime, ForeignKey
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.db.database import Base
 
@@ -32,3 +33,5 @@ class MerchantPolicy(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+    merchant = relationship("Merchant")

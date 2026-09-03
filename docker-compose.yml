@@ -1,16 +1,21 @@
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16-alpine
     container_name: haggle-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: haggle
-      POSTGRES_PASSWORD: haggle
-      POSTGRES_DB: haggle
+      POSTGRES_USER: ${POSTGRES_USER:-haggle}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-haggle}
+      POSTGRES_DB: ${POSTGRES_DB:-haggle}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-haggle} -d ${POSTGRES_DB:-haggle}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres_data:

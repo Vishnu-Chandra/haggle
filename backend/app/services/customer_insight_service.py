@@ -1,22 +1,14 @@
 """
-Phase 13: Customer Insight & Gemini Explanation Service
-=======================================================
+Phase 13: Customer Insight & Explanation Service (Groq / Gemini)
+================================================================
 
 Provides human-interpretable natural language commentary for customer recommendations.
-Strictly advisory — Gemini NEVER determines or modifies prices, scores, discounts,
+Strictly advisory — LLM NEVER determines or modifies prices, scores, discounts,
 inventory, or product IDs.
 """
 
-import os
-import json
 from typing import Dict, Any, Optional
-
-try:
-    import google.generativeai as genai
-    GEMINI_AVAILABLE = True
-except ImportError:
-    GEMINI_AVAILABLE = False
-
+from app.core.config import settings
 
 DETERMINISTIC_REASON_EXPLANATIONS = {
     "FREQUENTLY_BOUGHT_TOGETHER": "Frequently purchased together with products in your order history.",
@@ -36,7 +28,7 @@ def generate_customer_explanation(
 ) -> str:
     """
     Produces a natural language explanation for a customer recommendation.
-    Uses Gemini when configured, with a 100% deterministic fallback.
+    Uses Groq/Gemini when configured, with a 100% deterministic fallback.
     """
     metadata = metadata or {}
     fallback = DETERMINISTIC_REASON_EXPLANATIONS.get(
@@ -44,14 +36,12 @@ def generate_customer_explanation(
         "Recommended based on verified store demand and catalog popularity."
     )
 
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not GEMINI_AVAILABLE or not api_key:
+    # If neither Groq nor Gemini is configured, use deterministic fallback
+    if not settings.GROQ_API_KEY and not settings.GEMINI_API_KEY:
         return fallback
 
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel("gemini-1.5-flash")
-
+        from app.services import llm_service
         product_name = metadata.get("product_name", "this product")
         prompt = (
             f"You are a friendly e-commerce recommendation assistant for Haggle. "
@@ -60,14 +50,12 @@ def generate_customer_explanation(
             f"Do not invent fake discounts or fabricate prices. Return ONLY the sentence."
         )
 
-        response = model.generate_content(
-            prompt,
-            generation_config={"temperature": 0.3, "max_output_tokens": 50}
+        text = llm_service.generate_content(
+            prompt=prompt,
+            temperature=0.3
         )
-
-        text = response.text.strip().replace('"', '')
         if text and len(text) > 5:
-            return text
+            return text.strip().replace('"', '')
         return fallback
     except Exception:
         return fallback

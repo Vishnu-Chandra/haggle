@@ -11,6 +11,7 @@ from app.models.bundle import Bundle, BundleItem
 from app.models.commerce import Commerce
 from app.models.order_item import OrderItem
 from app.models.growth_action import GrowthAction
+from app.models.user import User
 
 __all__ = [
     "Merchant",
@@ -27,5 +28,6 @@ __all__ = [
     "Commerce",
     "OrderItem",
     "GrowthAction",
+    "User",
 ]
 

@@ -39,3 +39,8 @@ class Product(Base):
         "Merchant",
         lazy="joined"
     )
+    inventory = relationship(
+        "Inventory",
+        back_populates="product",
+        uselist=False,
+    )
