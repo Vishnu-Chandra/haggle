@@ -25,6 +25,9 @@ api.interceptors.response.use(
     if (error.response && error.response.status === 401) {
       localStorage.removeItem("haggle_token");
       localStorage.removeItem("haggle_user");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("haggle_unauthorized"));
+      }
     }
     return Promise.reject(error);
   }

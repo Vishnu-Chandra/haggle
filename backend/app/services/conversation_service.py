@@ -76,7 +76,8 @@ exactly as provided by the policy engine.
 """
 
     message = llm_service.generate_content(
-        prompt=prompt
+        prompt=prompt,
+        max_output_tokens=150
     )
     return _enforce_deterministic_prices(message, policy_output)
 
@@ -292,7 +293,8 @@ Current buyer message:
     text = llm_service.generate_content(
         prompt=prompt,
         response_mime_type="application/json",
-        temperature=0.0
+        temperature=0.0,
+        max_output_tokens=200
     )
 
     cleaned = text.strip()

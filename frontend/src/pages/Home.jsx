@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import api from "../services/api";
 import ProductCard from "../components/ProductCard";
+import Navbar from "../components/Navbar";
 import { useCart } from "../context/CartContext";
+import { useAuth } from "../context/AuthContext";
 
 export default function Home() {
+  const { user } = useAuth();
   const [products, setProducts] = useState([]);
   const [recommendations, setRecommendations] = useState([]);
   const [selectedWhyThis, setSelectedWhyThis] = useState(null);
@@ -12,6 +15,11 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const { cartCount } = useCart();
+
+  // If Admin is logged in, redirect directly to Admin Command Center (no customer product catalog)
+  if (user?.role === "COMMERCE_ADMIN") {
+    return <Navigate to="/admin" replace />;
+  }
 
   const customerId = localStorage.getItem("haggle_customer_id") || localStorage.getItem("haggle_session_id") || "guest_customer";
 
@@ -48,46 +56,7 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-slate-950 text-white font-sans flex flex-col">
       {/* Top Navbar */}
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <Link
-            to="/"
-            className="text-xl font-extrabold text-blue-400 tracking-wider hover:text-blue-300 transition"
-          >
-            HAGGLE
-          </Link>
-
-          <div className="flex items-center gap-3">
-            <Link
-              to="/savings"
-              className="text-xs font-bold text-emerald-400 bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-800/80 px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow"
-            >
-              <span>💰</span>
-              <span>My Savings</span>
-            </Link>
-
-            <Link
-              to="/merchant/dashboard"
-              className="text-xs font-semibold text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700 px-3.5 py-2 rounded-xl border border-slate-700 transition flex items-center gap-1.5"
-            >
-              <span>📊</span>
-              <span>Merchant Growth</span>
-            </Link>
-
-            <Link
-              to="/cart"
-              className="relative bg-slate-800 hover:bg-slate-700 text-slate-200 px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 border border-slate-700"
-            >
-              <span>🛒 Cart</span>
-              {cartCount > 0 && (
-                <span className="bg-blue-600 text-white text-xs font-bold px-2 py-0.5 rounded-full">
-                  {cartCount}
-                </span>
-              )}
-            </Link>
-          </div>
-        </div>
-      </header>
+      <Navbar />
 
       {/* Hero */}
       <section className="max-w-6xl mx-auto px-6 pt-14 pb-10">

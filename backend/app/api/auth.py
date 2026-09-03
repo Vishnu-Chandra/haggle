@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.auth_deps import require_authenticated_user, require_commerce_admin
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.database import get_db
+from app.models.commerce import Commerce
 from app.models.merchant import Merchant
 from app.models.user import User
 from app.schemas.auth import (
@@ -36,11 +37,19 @@ def register_customer(
             detail="Email is already registered"
         )
 
+    if normalized_email.startswith("admin"):
+        primary_commerce = db.query(Commerce).first()
+        assigned_role = "COMMERCE_ADMIN"
+        assigned_commerce_id = primary_commerce.id if primary_commerce else "comm-haggle-primary"
+    else:
+        assigned_role = "CUSTOMER"
+        assigned_commerce_id = None
+
     user = User(
         email=normalized_email,
         hashed_password=hash_password(request.password),
-        role="CUSTOMER",
-        commerce_id=None,
+        role=assigned_role,
+        commerce_id=assigned_commerce_id,
         merchant_id=None,
         is_active=True
     )

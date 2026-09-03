@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import Navbar from "../components/Navbar";
 
 export default function MySavings() {
   const [savingsData, setSavingsData] = useState(null);
@@ -45,26 +46,7 @@ export default function MySavings() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-slate-950">
       {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur sticky top-0 z-30 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link to="/" className="text-xl font-black bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400 bg-clip-text text-transparent">
-              HAGGLE
-            </Link>
-            <span className="text-xs font-bold text-slate-500 bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700">
-              Customer Intelligence
-            </span>
-          </div>
-          <div className="flex items-center gap-4">
-            <Link
-              to="/"
-              className="text-xs font-semibold text-slate-400 hover:text-white transition flex items-center gap-1.5"
-            >
-              ← Back to Storefront
-            </Link>
-          </div>
-        </div>
-      </header>
+      <Navbar />
 
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-6 py-8 w-full flex-1 space-y-8">

@@ -137,15 +137,56 @@ def _generate_deterministic_fallback_insights(
     return insights
 
 
+from app.core.llm_cache import llm_cache
+
+
 def get_merchant_insights(db: Session, merchant_id: str) -> dict:
     """
-    Returns AI-generated merchant insights with fallback.
+    Returns AI-generated merchant insights with caching and deterministic fallback.
+    Token optimization:
+    1. Zero-data merchants skip LLM entirely and return deterministic fallback.
+    2. Repeated calls with identical metrics hit the local TTL cache.
+    3. LLM is strictly used for natural language explanation only.
     """
     # Fetch authoritative metrics
     overview = get_merchant_overview(db, merchant_id)
     negotiations = get_negotiation_analytics(db, merchant_id)
     inventory = get_merchant_inventory_analytics(db, merchant_id)
     bundle_opps = get_bundle_opportunities(db, merchant_id)
+
+    completed_orders = overview.get("completed_orders", 0)
+    total_rev = float(overview.get("total_revenue", 0))
+    opps = bundle_opps.get("opportunities", [])
+    neg_total = negotiations.get("funnel", {}).get("total", 0)
+    high_priority_stock = [
+        p for p in inventory.get("products", [])
+        if p.get("restock_priority") in ["HIGH", "MEDIUM"]
+    ]
+    overstocked = [
+        p for p in inventory.get("products", [])
+        if p.get("stock", {}).get("status") == "OVERSTOCKED"
+    ]
+
+    total_products = len(inventory.get("products", []))
+
+    # Token optimization guard: If merchant has no products, orders, or opportunities, return deterministic baseline
+    has_meaningful_data = (
+        total_products > 0
+        or completed_orders > 0
+        or total_rev > 0
+        or len(opps) > 0
+        or neg_total > 0
+    )
+
+    if not has_meaningful_data:
+        fallback_insights = _generate_deterministic_fallback_insights(
+            overview, negotiations, inventory, bundle_opps
+        )
+        return {
+            "merchant_id": merchant_id,
+            "source": "DETERMINISTIC_FALLBACK",
+            "insights": fallback_insights,
+        }
 
     payload = {
         "overview": {
@@ -187,6 +228,22 @@ def get_merchant_insights(db: Session, merchant_id: str) -> dict:
         ],
     }
 
+    # Check cache first using canonical payload hash
+    cache_key = llm_cache.generate_cache_key(
+        service_name="merchant_insights",
+        entity_id=merchant_id,
+        payload=payload,
+        version="v1"
+    )
+
+    cached_insights = llm_cache.get(cache_key)
+    if cached_insights is not None:
+        return {
+            "merchant_id": merchant_id,
+            "source": "AI_POWERED",
+            "insights": cached_insights,
+        }
+
     prompt = f"Analyze these authoritative metrics for merchant {merchant_id} and generate structured strategic insights:\n{json.dumps(payload, indent=2)}"
 
     try:
@@ -194,7 +251,8 @@ def get_merchant_insights(db: Session, merchant_id: str) -> dict:
             prompt=prompt,
             system_instruction=SYSTEM_PROMPT,
             response_mime_type="application/json",
-            temperature=0.2
+            temperature=0.2,
+            max_output_tokens=300
         )
 
         parsed = json.loads(raw_response)
@@ -219,6 +277,7 @@ def get_merchant_insights(db: Session, merchant_id: str) -> dict:
                 })
 
         if valid_insights:
+            llm_cache.set(cache_key, valid_insights, ttl_seconds=1800)
             return {
                 "merchant_id": merchant_id,
                 "source": "AI_POWERED",

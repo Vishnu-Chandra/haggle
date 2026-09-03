@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import api from "../services/api";
+import Navbar from "../components/Navbar";
 
 export default function Audit() {
   const { id } = useParams(); // negotiation_id
@@ -115,22 +116,7 @@ export default function Audit() {
   return (
     <div className="min-h-screen bg-slate-950 text-white">
       {/* Header */}
-      <header className="bg-slate-900 border-b border-slate-800">
-        <div className="max-w-6xl mx-auto px-6 py-5 flex items-center gap-12">
-          <button
-            onClick={() => navigate("/")}
-            className="text-2xl font-bold text-blue-400"
-          >
-            HAGGLE
-          </button>
-          <button
-            onClick={() => navigate("/")}
-            className="font-semibold hover:text-blue-400"
-          >
-            Home
-          </button>
-        </div>
-      </header>
+      <Navbar />
 
       <main className="max-w-4xl mx-auto px-6 py-12">
         

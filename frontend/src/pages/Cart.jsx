@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useCart } from "../context/CartContext";
 import api from "../services/api";
+import Navbar from "../components/Navbar";
 
 const API_BASE = "http://localhost:8000";
 
@@ -116,25 +117,7 @@ export default function Cart() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       {/* HEADER */}
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <Link
-            to="/"
-            className="text-xl font-extrabold text-blue-400 tracking-wider hover:text-blue-300 transition"
-          >
-            HAGGLE
-          </Link>
-
-          <div className="flex items-center gap-4">
-            <Link
-              to="/"
-              className="text-slate-400 hover:text-slate-200 text-sm font-medium transition"
-            >
-              ← Back to Products
-            </Link>
-          </div>
-        </div>
-      </header>
+      <Navbar />
 
       {/* MAIN */}
       <main className="max-w-5xl mx-auto px-6 py-10 flex-1 w-full">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
+import Navbar from "../components/Navbar";
 
 export default function Order() {
   const { id } = useParams(); // negotiation_id or order_id
@@ -200,24 +201,7 @@ export default function Order() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       {/* Top Navbar */}
-      <header className="bg-slate-900 border-b border-slate-800">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <Link
-            to="/"
-            className="text-xl font-extrabold text-blue-400 tracking-wider hover:text-blue-300 transition"
-          >
-            HAGGLE
-          </Link>
-          <div className="flex items-center gap-4 text-sm font-medium">
-            <Link to="/" className="text-slate-400 hover:text-slate-200">
-              Home
-            </Link>
-            <Link to="/cart" className="text-slate-400 hover:text-slate-200">
-              Cart
-            </Link>
-          </div>
-        </div>
-      </header>
+      <Navbar />
 
       {/* Main Container */}
       <main className="max-w-3xl mx-auto px-6 py-12 flex-1 w-full">

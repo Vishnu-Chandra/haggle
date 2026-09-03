@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import api from "../services/api";
+import { useAuth } from "../context/AuthContext";
 
 export default function MerchantDashboard() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { user, logout } = useAuth();
+  const isAdminRoute = location.pathname.startsWith("/admin") || user?.role === "COMMERCE_ADMIN";
 
   // Commerce & Merchant Selection State
   const [commerces, setCommerces] = useState([]);
@@ -401,65 +405,63 @@ export default function MerchantDashboard() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       {/* Top Navbar */}
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between flex-wrap gap-4">
-          <div className="flex items-center gap-4">
+      <header className="bg-slate-900/90 backdrop-blur border-b border-slate-800 sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          {/* Brand & Mode */}
+          <div className="flex items-center gap-3 shrink-0">
             <Link
-              to="/"
-              className="text-xl font-extrabold text-blue-400 tracking-wider hover:text-blue-300 transition"
+              to="/admin"
+              className="text-xl font-black bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400 bg-clip-text text-transparent tracking-wider hover:opacity-90 transition"
             >
               HAGGLE
             </Link>
             <span className="text-slate-700">|</span>
-            <span className="text-sm font-semibold text-slate-300 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              {isAllMerchants ? "Commerce Command Center" : "Merchant Command Center"}
+            <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 bg-slate-800/80 px-2.5 py-1 rounded-full border border-slate-700/60">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span>{isAllMerchants ? "Commerce Command Center" : "Merchant Command Center"}</span>
             </span>
           </div>
 
-          <div className="flex items-center gap-4 flex-wrap">
+          {/* Center: Scope Controls */}
+          <div className="hidden lg:flex items-center gap-3">
             {/* 1. Commerce Indicator / Switcher */}
             {commerces.length > 1 ? (
-              <div className="flex items-center gap-2">
-                <label htmlFor="commerce-select" className="text-xs text-slate-400 font-semibold">
-                  Commerce:
-                </label>
+              <div className="flex items-center gap-1.5 bg-slate-800/80 border border-slate-700 px-3 py-1 rounded-xl text-xs">
+                <span className="text-slate-400 font-semibold">Commerce:</span>
                 <select
                   id="commerce-select"
                   value={selectedCommerceId}
                   onChange={(e) => setSelectedCommerceId(e.target.value)}
-                  className="bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-blue-500 transition"
+                  className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
                 >
                   {commerces.map((c) => (
-                    <option key={c.id} value={c.id}>
+                    <option key={c.id} value={c.id} className="bg-slate-900 text-white">
                       {c.name}
                     </option>
                   ))}
                 </select>
               </div>
             ) : selectedCommerce ? (
-              <div className="flex items-center gap-1.5 bg-slate-800/80 border border-slate-700/80 px-2.5 py-1 rounded-lg">
-                <span className="text-[11px] text-slate-400 font-semibold">Commerce:</span>
-                <span className="text-xs text-white font-bold">{selectedCommerce.name}</span>
+              <div className="flex items-center gap-1.5 bg-slate-800/80 border border-slate-700/80 px-3 py-1 rounded-xl text-xs">
+                <span className="text-slate-400 font-semibold">Commerce:</span>
+                <span className="text-white font-bold">{selectedCommerce.name}</span>
               </div>
             ) : null}
 
             {/* 2. View Switcher (All Merchants vs Specific Merchant) */}
-            <div className="flex items-center gap-2">
-              <label htmlFor="view-select" className="text-xs text-slate-400 font-semibold">
-                View:
-              </label>
+            <div className="flex items-center gap-1.5 bg-slate-800/80 border border-slate-700 px-3 py-1 rounded-xl text-xs">
+              <span className="text-slate-400 font-semibold">View:</span>
               <select
                 id="view-select"
                 value={selectedMerchantId}
                 onChange={(e) => setSelectedMerchantId(e.target.value)}
-                className="bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-blue-500 transition"
+                className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
               >
-                <option value="">All Merchants (Aggregated)</option>
+                <option value="" className="bg-slate-900 text-white">All Merchants (Aggregated)</option>
                 {merchants.length > 0 && (
-                  <optgroup label="──────────────">
+                  <optgroup label="Merchants" className="bg-slate-900 text-slate-400">
                     {merchants.map((m) => (
-                      <option key={m.id} value={m.id}>
+                      <option key={m.id} value={m.id} className="bg-slate-900 text-white">
                         {m.name} ({m.currency})
                       </option>
                     ))}
@@ -467,34 +469,70 @@ export default function MerchantDashboard() {
                 )}
               </select>
             </div>
+          </div>
 
+          {/* Right: Storefront Preview, User & Log Out */}
+          <div className="flex items-center gap-3 shrink-0">
             <Link
               to="/"
-              className="text-slate-400 hover:text-slate-200 text-sm font-medium transition"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-400 hover:text-slate-200 text-xs font-semibold px-2.5 py-1 rounded-lg hover:bg-slate-800 transition flex items-center gap-1"
+              title="Preview Customer Storefront in new tab"
             >
-              ← Storefront
+              <span>Storefront</span>
+              <span className="text-[10px]">↗</span>
             </Link>
-            <Link
-              to="/cart"
-              className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3.5 py-1.5 rounded-xl border border-slate-700 transition"
-            >
-              🛒 Cart
-            </Link>
+
+            {/* Auth Identity & Log Out OR Sign In */}
+            {user ? (
+              <div className="flex items-center gap-2 pl-3 border-l border-slate-700">
+                <span className="text-xs text-slate-300 font-medium max-w-[140px] truncate" title={user.email}>
+                  {user.email}
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  user.role === "COMMERCE_ADMIN"
+                    ? "bg-purple-900/70 text-purple-300 border-purple-700/60"
+                    : "bg-emerald-900/70 text-emerald-300 border-emerald-700/60"
+                }`}>
+                  {user.role === "COMMERCE_ADMIN" ? "Admin" : "Customer"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    navigate("/", { replace: true });
+                  }}
+                  className="bg-slate-800 hover:bg-rose-950/50 hover:text-rose-300 hover:border-rose-800/60 border border-slate-700 text-slate-300 px-3 py-1.5 rounded-xl text-xs font-semibold transition shadow-sm"
+                >
+                  Log Out
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 pl-3 border-l border-slate-700">
+                <Link
+                  to="/login"
+                  className="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold transition shadow"
+                >
+                  Sign In
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-6 py-8 flex-1 w-full space-y-8">
-        {/* Title Bar & Badge */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/80 pb-6">
+        {/* Title Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800/80 pb-5">
           <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-3xl font-black text-white tracking-tight">
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                 {isAllMerchants ? "Commerce Command Center" : "Merchant Command Center"}
               </h1>
               {isAllMerchants ? (
-                <span className="bg-indigo-950/90 border border-indigo-700 text-indigo-300 text-xs font-black px-3.5 py-1 rounded-full uppercase tracking-wider">
+                <span className="bg-gradient-to-r from-purple-900/80 to-indigo-900/80 border border-purple-700/60 text-purple-200 text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider shadow-sm">
                   ALL MERCHANTS ({merchants.length})
                 </span>
               ) : (
@@ -503,99 +541,105 @@ export default function MerchantDashboard() {
                 </span>
               )}
             </div>
-            <p className="text-slate-400 text-sm mt-1">
+            <p className="text-slate-400 text-xs sm:text-sm mt-1.5 max-w-3xl leading-relaxed">
               {isAllMerchants
                 ? `Combined performance, inventory intelligence, negotiation analytics, bundles, and growth actions across ${merchants.length} merchants in ${selectedCommerce?.name || "this commerce"}.`
                 : `Performance and growth intelligence for ${selectedMerchant?.name}.`}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 flex-wrap">
-            {/* View Filter Tabs */}
-            <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs font-semibold flex-wrap gap-1">
-              <button
-                onClick={() => setActiveTab("all")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "all"
-                    ? "bg-blue-600 text-white shadow"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                All Views
-              </button>
-              {isAllMerchants && (
-                <button
-                  onClick={() => setActiveTab("merchants_perf")}
-                  className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 ${
-                    activeTab === "merchants_perf"
-                      ? "bg-blue-600 text-white shadow"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <span>🏬</span>
-                  <span>Merchants ({merchantPerformance.length})</span>
-                </button>
-              )}
-              <button
-                onClick={() => setActiveTab("growth_actions")}
-                className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 ${
-                  activeTab === "growth_actions"
-                    ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/20"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <span>🚀</span>
-                <span>Growth Actions ({growthActions.filter((a) => a.status !== "DISMISSED").length})</span>
-              </button>
-              <button
-                onClick={() => setActiveTab("bundles")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "bundles"
-                    ? "bg-blue-600 text-white shadow"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                🎁 Bundles ({bundlesList.length})
-              </button>
-              <button
-                onClick={() => setActiveTab("growth_opps")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "growth_opps"
-                    ? "bg-blue-600 text-white shadow"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                🔥 Opportunities
-              </button>
-              <button
-                onClick={() => setActiveTab("inventory")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "inventory"
-                    ? "bg-blue-600 text-white shadow"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                📦 Inventory Cover
-              </button>
-              <button
-                onClick={() => setActiveTab("negotiations")}
-                className={`px-3 py-1.5 rounded-lg transition ${
-                  activeTab === "negotiations"
-                    ? "bg-blue-600 text-white shadow"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                ⚡ Haggle Funnel
-              </button>
-            </div>
-
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={fetchAnalytics}
               disabled={loading}
-              className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white text-xs font-semibold px-4 py-2 rounded-xl transition flex items-center gap-2 shadow-sm"
+              className="bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 text-slate-200 text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-sm disabled:opacity-50"
             >
-              <span>🔄</span>
+              <span className={loading ? "animate-spin" : ""}>🔄</span>
               <span>{loading ? "Refreshing..." : "Refresh"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* View Filter Tabs Toolbar */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mt-2">
+          <div className="flex bg-slate-900/90 border border-slate-800 rounded-2xl p-1 text-xs font-semibold gap-1.5 shadow-md shrink-0">
+            <button
+              onClick={() => setActiveTab("all")}
+              className={`px-3.5 py-1.5 rounded-xl transition ${
+                activeTab === "all"
+                  ? "bg-purple-600 text-white shadow-md font-bold"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              All Views
+            </button>
+            {isAllMerchants && (
+              <button
+                onClick={() => setActiveTab("merchants_perf")}
+                className={`px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+                  activeTab === "merchants_perf"
+                    ? "bg-purple-600 text-white shadow-md font-bold"
+                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                }`}
+              >
+                <span>🏬</span>
+                <span>Merchants ({merchantPerformance.length})</span>
+              </button>
+            )}
+            <button
+              onClick={() => setActiveTab("growth_actions")}
+              className={`px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+                activeTab === "growth_actions"
+                  ? "bg-purple-600 text-white shadow-md font-bold"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              <span>🚀</span>
+              <span>Growth Actions ({growthActions.filter((a) => a.status !== "DISMISSED").length})</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("bundles")}
+              className={`px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+                activeTab === "bundles"
+                  ? "bg-purple-600 text-white shadow-md font-bold"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              <span>🎁</span>
+              <span>Bundles ({bundlesList.length})</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("growth_opps")}
+              className={`px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+                activeTab === "growth_opps"
+                  ? "bg-purple-600 text-white shadow-md font-bold"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              <span>🔥</span>
+              <span>Opportunities</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("inventory")}
+              className={`px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+                activeTab === "inventory"
+                  ? "bg-purple-600 text-white shadow-md font-bold"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              <span>📦</span>
+              <span>Inventory Cover</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("negotiations")}
+              className={`px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+                activeTab === "negotiations"
+                  ? "bg-purple-600 text-white shadow-md font-bold"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+              }`}
+            >
+              <span>⚡</span>
+              <span>Haggle Funnel</span>
             </button>
           </div>
         </div>

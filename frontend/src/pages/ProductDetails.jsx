@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import api from "../services/api";
 import { useCart } from "../context/CartContext";
+import Navbar from "../components/Navbar";
 
 export default function ProductDetails() {
   const { productId } = useParams();
@@ -98,37 +99,7 @@ export default function ProductDetails() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       {/* HEADER */}
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <Link
-            to="/"
-            className="text-xl font-extrabold text-blue-400 tracking-wider hover:text-blue-300 transition"
-          >
-            HAGGLE
-          </Link>
-
-          <div className="flex items-center gap-4">
-            <Link
-              to="/"
-              className="text-slate-400 hover:text-slate-200 text-sm font-medium transition"
-            >
-              Home
-            </Link>
-
-            <Link
-              to="/cart"
-              className="relative bg-slate-800 hover:bg-slate-700 text-slate-200 px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 border border-slate-700"
-            >
-              <span>🛒 Cart</span>
-              {cartCount > 0 && (
-                <span className="bg-blue-600 text-white text-xs font-bold px-2 py-0.5 rounded-full">
-                  {cartCount}
-                </span>
-              )}
-            </Link>
-          </div>
-        </div>
-      </header>
+      <Navbar />
 
       {/* MAIN CONTENT */}
       <main className="max-w-5xl mx-auto px-6 py-10 flex-1 w-full">

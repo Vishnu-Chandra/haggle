@@ -20,13 +20,17 @@ def _get_groq_client():
         )
     return None
 
+DEFAULT_MAX_OUTPUT_TOKENS = 300
+
+
 def _call_groq(
     client: OpenAI,
     prompt: str,
     system_instruction: str | None = None,
     response_mime_type: str | None = None,
     response_schema = None,
-    temperature: float | None = None
+    temperature: float | None = None,
+    max_output_tokens: int | None = None,
 ) -> str:
     groq_models = [
         "llama-3.3-70b-versatile",
@@ -42,6 +46,9 @@ def _call_groq(
             messages.append({"role": "user", "content": prompt})
 
             extra_args = {}
+            if max_output_tokens is not None:
+                extra_args["max_tokens"] = max_output_tokens
+
             if response_mime_type == "application/json" or response_schema is not None:
                 extra_args["response_format"] = {"type": "json_object"}
                 if response_schema:
@@ -84,7 +91,8 @@ def _call_gemini(
     system_instruction: str | None = None,
     response_mime_type: str | None = None,
     response_schema = None,
-    temperature: float | None = None
+    temperature: float | None = None,
+    max_output_tokens: int | None = None,
 ) -> str:
     config_args = {}
     if system_instruction:
@@ -95,6 +103,8 @@ def _call_gemini(
         config_args["response_schema"] = response_schema
     if temperature is not None:
         config_args["temperature"] = temperature
+    if max_output_tokens is not None:
+        config_args["max_output_tokens"] = max_output_tokens
 
     config = types.GenerateContentConfig(**config_args)
     response = client.models.generate_content(
@@ -112,11 +122,13 @@ def generate_content(
     system_instruction: str | None = None,
     response_mime_type: str | None = None,
     response_schema = None,
-    temperature: float | None = None
+    temperature: float | None = None,
+    max_output_tokens: int | None = DEFAULT_MAX_OUTPUT_TOKENS,
 ) -> str:
     """
     Generate text content.
     Prioritizes Groq (fast, generous rate limit) when configured, falling back to Gemini.
+    Applies configurable output-token limits (default: 300) to keep token consumption efficient.
     """
     # 1. Prioritize Groq if configured
     groq_client = _get_groq_client()
@@ -128,7 +140,8 @@ def generate_content(
                 system_instruction=system_instruction,
                 response_mime_type=response_mime_type,
                 response_schema=response_schema,
-                temperature=temperature
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
             )
         except Exception as e:
             print(f"Groq primary call failed, attempting Gemini fallback: {e}")
@@ -142,7 +155,8 @@ def generate_content(
                 system_instruction=system_instruction,
                 response_mime_type=response_mime_type,
                 response_schema=response_schema,
-                temperature=temperature
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
             )
         except Exception as e:
             print(f"Gemini call failed: {e}")
@@ -151,4 +165,5 @@ def generate_content(
     if not groq_client and not _gemini_client:
         raise RuntimeError("Neither Groq nor Gemini API key is configured.")
     raise RuntimeError("Both Groq and Gemini calls failed.")
+
 
