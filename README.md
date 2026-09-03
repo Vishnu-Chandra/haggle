@@ -12,6 +12,13 @@ The platform then closes the loop by analyzing commerce activity and generating 
 
 ---
 
+### 🌐 Live Demo
+
+**Frontend:** https://haggle-sepia.vercel.app/
+
+---
+
+
 ## 🚀 Why Haggle?
 
 Traditional e-commerce generally follows:
@@ -1701,6 +1708,27 @@ alembic upgrade head
 # 📈 38. Project Evolution
 
 Haggle was developed through multiple engineering phases.
+
+### Phase 1 — Project Foundation & Core Commerce
+- Set up the React + FastAPI architecture.
+- Implemented core product, user, and commerce workflows.
+
+### Phase 2 — Product Catalog & Merchant Management
+- Added product catalog and merchant-side product management.
+- Implemented inventory and product administration.
+
+### Phase 3 — AI-Assisted Negotiation
+- Introduced Buyer and Merchant Agents.
+- Enabled natural-language product negotiation.
+
+### Phase 4 — Deterministic Negotiation & Business Rules
+- Added backend-controlled negotiation rules.
+- Implemented ACCEPT, COUNTER, and REJECT decisions with negotiation state.
+
+### Phase 5 — Cart, Orders & Payment
+- Added cart and order workflows.
+- Integrated Razorpay with backend payment verification.
+- Added inventory updates after successful transactions.
 
 ### Phase 6C — Quantity-Aware Negotiation
 
